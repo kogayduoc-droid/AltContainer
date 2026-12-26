@@ -98,7 +98,7 @@ final class LCNotificationCenter: ObservableObject {
 
     func triggerDemoSingle() {
         notify(
-            title: "LiveContainer",
+            title: "Alt Container",
             body: lcUI("notif_demo_single_body"),
             systemIcon: "sparkles",
             accent: .blue
@@ -107,7 +107,7 @@ final class LCNotificationCenter: ObservableObject {
 
     func triggerDemoStack() {
         let samples: [(String, String, String, Color)] = [
-            ("LiveContainer", lcUI("notif_demo_1"), "arrow.down.circle.fill", .green),
+            ("Alt Container", lcUI("notif_demo_1"), "arrow.down.circle.fill", .green),
             (lcUI("app_library"), lcUI("notif_demo_2"), "square.grid.2x2.fill", .indigo),
             ("Multitask Pop-up", lcUI("notif_demo_3"), "macwindow.on.rectangle", .orange)
         ]

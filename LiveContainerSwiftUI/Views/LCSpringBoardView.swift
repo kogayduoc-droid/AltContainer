@@ -284,46 +284,87 @@ struct LCSpringBoardView: View {
         return rows
     }
 
-    private var widgetRowCount: Int {
-        widgetRows.count
+    private struct HomePageModel {
+        var widgetRows: [[LCWidgetItem]]
+        var apps: [LCAppModel]
+        var includeSystemTiles: Bool
     }
 
-    private var firstPageCapacity: Int {
-        let baseCols = columnCount
-        if isCompactLandscape {
-            let rowsForApps = widgetRowCount > 0 ? 1 : 2
-            return max(baseCols * rowsForApps - 3, baseCols)
-        }
-        let totalRows = largeIcons ? 4 : 5
-        let rowsForApps = max(1, totalRows - widgetRowCount * 2)
-        return max(baseCols * rowsForApps - 3, baseCols)
+    private var maxWidgetRowsPerPage: Int {
+        isCompactLandscape ? 1 : 2
     }
 
-    private var regularPageCapacity: Int {
-        if isCompactLandscape {
-            return max(columnCount * 2 - 3, columnCount)
-        }
-        let rows = largeIcons ? 4 : 5
-        return max(columnCount * rows - 3, columnCount * 2)
+    private var maxIconRowsPerPage: Int {
+        if isCompactLandscape { return 2 }
+        return largeIcons ? 4 : 5
     }
 
-    /// Paged user apps (no vertical scrolling), plus a trailing iPhone-style App Library page.
-    private var appPages: [[LCAppModel]] {
-        let all = apps
-        if all.isEmpty { return [[]] }
-        var pages: [[LCAppModel]] = []
-        let firstEnd = min(firstPageCapacity, all.count)
-        pages.append(Array(all[0..<firstEnd]))
-        var idx = firstEnd
-        while idx < all.count {
-            let nextEnd = min(idx + regularPageCapacity, all.count)
-            pages.append(Array(all[idx..<nextEnd]))
-            idx = nextEnd
+    private func appSlotCapacity(forWidgetRows wRows: Int) -> Int {
+        let remainingIconRows = max(0, maxIconRowsPerPage - wRows * 2)
+        return remainingIconRows * columnCount
+    }
+
+    /// Unified iOS-style pagination distributing BOTH widget rows and app icons across pages
+    /// so no page ever overflows into the Search pill or Dock in Portrait or Landscape.
+    private var homePages: [HomePageModel] {
+        var pages: [HomePageModel] = []
+
+        // 1. Distribute widget rows across pages (max 2 rows/page in Portrait, 1 row/page in compact Landscape)
+        let wRows = widgetRows
+        if !wRows.isEmpty {
+            var wIdx = 0
+            while wIdx < wRows.count {
+                let end = min(wIdx + maxWidgetRowsPerPage, wRows.count)
+                pages.append(HomePageModel(
+                    widgetRows: Array(wRows[wIdx..<end]),
+                    apps: [],
+                    includeSystemTiles: false
+                ))
+                wIdx = end
+            }
+        } else {
+            pages.append(HomePageModel(widgetRows: [], apps: [], includeSystemTiles: false))
         }
+
+        // 2. Fill remaining app slots on existing pages first
+        let allApps = apps
+        var appIdx = 0
+        for pIdx in pages.indices {
+            let cap = appSlotCapacity(forWidgetRows: pages[pIdx].widgetRows.count)
+            if cap > 0 && appIdx < allApps.count {
+                let end = min(appIdx + cap, allApps.count)
+                pages[pIdx].apps = Array(allApps[appIdx..<end])
+                appIdx = end
+            }
+        }
+
+        // 3. Create additional pages for any remaining apps
+        let fullPageCap = max(columnCount, appSlotCapacity(forWidgetRows: 0))
+        while appIdx < allApps.count {
+            let end = min(appIdx + fullPageCap, allApps.count)
+            pages.append(HomePageModel(
+                widgetRows: [],
+                apps: Array(allApps[appIdx..<end]),
+                includeSystemTiles: false
+            ))
+            appIdx = end
+        }
+
+        // 4. Place the 3 system tiles (Add IPA, Sources, Tweaks) on the last page if 3 slots fit, else new page
+        if sharedModel.multiLCStatus != 2 {
+            let lastIdx = pages.count - 1
+            let lastCap = appSlotCapacity(forWidgetRows: pages[lastIdx].widgetRows.count)
+            if pages[lastIdx].apps.count + 3 <= lastCap {
+                pages[lastIdx].includeSystemTiles = true
+            } else {
+                pages.append(HomePageModel(widgetRows: [], apps: [], includeSystemTiles: true))
+            }
+        }
+
         return pages
     }
 
-    private var pageCount: Int { appPages.count + 1 }
+    private var pageCount: Int { homePages.count + 1 }
 
     private var spotlightResults: [LCAppModel] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -345,12 +386,8 @@ struct LCSpringBoardView: View {
                     TabView(selection: $page) {
                         ForEach(0..<pageCount, id: \.self) { index in
                             Group {
-                                if index < appPages.count {
-                                    homeGridPage(
-                                        appPages[index],
-                                        pageIndex: index,
-                                        isLastAppPage: index == appPages.count - 1
-                                    )
+                                if index < homePages.count {
+                                    homeGridPage(homePages[index], pageIndex: index)
                                 } else {
                                     appLibraryPage
                                 }
@@ -361,9 +398,9 @@ struct LCSpringBoardView: View {
                     .tabViewStyle(.page(indexDisplayMode: .never))
 
                     bottomArea
-                        .opacity(page < appPages.count ? 1 : 0)
-                        .offset(y: page < appPages.count ? 0 : 28)
-                        .allowsHitTesting(page < appPages.count)
+                        .opacity(page < homePages.count ? 1 : 0)
+                        .offset(y: page < homePages.count ? 0 : 28)
+                        .allowsHitTesting(page < homePages.count)
                         .animation(.easeOut(duration: 0.22), value: page)
                 }
             }
@@ -466,6 +503,11 @@ struct LCSpringBoardView: View {
             }
         } message: {
             Text("lc.appList.installReplaceTip".loc)
+        }
+        .onChange(of: pageCount) { newCount in
+            if page >= newCount {
+                page = max(0, newCount - 1)
+            }
         }
         .onChange(of: isEditing) { editing in
             if editing {
@@ -622,82 +664,88 @@ struct LCSpringBoardView: View {
 
     // MARK: - Home Grid Page (Fixed iPhone-style Paged Layout, No Vertical Scroll)
 
-    private func homeGridPage(_ chunk: [LCAppModel], pageIndex: Int, isLastAppPage: Bool) -> some View {
-        VStack(spacing: 16) {
-            if pageIndex == 0 && !widgetStore.widgets.isEmpty {
-                widgetSection
+    private func homeGridPage(_ pageModel: HomePageModel, pageIndex: Int) -> some View {
+        let chunk = pageModel.apps
+        let hasWidgets = !pageModel.widgetRows.isEmpty
+        let hasIcons = !chunk.isEmpty || pageModel.includeSystemTiles
+
+        return VStack(spacing: isCompactLandscape ? 10 : 14) {
+            if hasWidgets {
+                widgetSection(rows: pageModel.widgetRows)
                     .padding(.horizontal, isWideLayout ? 32 : 18)
-                    .padding(.top, 12)
+                    .padding(.top, isCompactLandscape ? 6 : 10)
             }
 
-            LazyVGrid(columns: iconColumns, spacing: isWideLayout ? 26 : 18) {
-                ForEach(Array(chunk.enumerated()), id: \.element) { idx, app in
-                    let key = appKey(app)
-                    appTile(app, index: idx)
-                        .onDrag {
-                            draggingAppId = key
-                            return NSItemProvider(object: key as NSString)
-                        }
-                        .onDrop(of: [.text], delegate: LCAppReorderDropDelegate(
-                            targetId: key,
-                            draggingId: $draggingAppId,
-                            allKeys: apps.map { appKey($0) },
-                            onReorder: { newOrder in
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    customOrderIds = newOrder
-                                }
-                                LCUtils.appGroupUserDefault.set(newOrder, forKey: "LCiOS18CustomAppOrder")
+            if hasIcons {
+                LazyVGrid(columns: iconColumns, spacing: isCompactLandscape ? 12 : (isWideLayout ? 24 : 16)) {
+                    ForEach(Array(chunk.enumerated()), id: \.element) { idx, app in
+                        let key = appKey(app)
+                        appTile(app, index: idx)
+                            .onDrag {
+                                draggingAppId = key
+                                return NSItemProvider(object: key as NSString)
                             }
-                        ))
-                }
-
-                if isLastAppPage && sharedModel.multiLCStatus != 2 {
-                    systemTile(
-                        title: lcUI("add_ipa"),
-                        symbol: "plus",
-                        colors: [Color(red: 56/255, green: 189/255, blue: 248/255), Color(red: 0/255, green: 122/255, blue: 255/255)],
-                        index: chunk.count
-                    ) {
-                        choosingIPA = true
+                            .onDrop(of: [.text], delegate: LCAppReorderDropDelegate(
+                                targetId: key,
+                                draggingId: $draggingAppId,
+                                allKeys: apps.map { appKey($0) },
+                                onReorder: { newOrder in
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        customOrderIds = newOrder
+                                    }
+                                    LCUtils.appGroupUserDefault.set(newOrder, forKey: "LCiOS18CustomAppOrder")
+                                }
+                            ))
                     }
-                    .contextMenu {
-                        Button {
+
+                    if pageModel.includeSystemTiles && sharedModel.multiLCStatus != 2 {
+                        systemTile(
+                            title: lcUI("add_ipa"),
+                            symbol: "plus",
+                            colors: [Color(red: 56/255, green: 189/255, blue: 248/255), Color(red: 0/255, green: 122/255, blue: 255/255)],
+                            index: chunk.count
+                        ) {
                             choosingIPA = true
-                        } label: {
-                            Label("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus")
                         }
-                        Button {
-                            Task { await startInstallFromUrl() }
-                        } label: {
-                            Label("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus")
+                        .contextMenu {
+                            Button {
+                                choosingIPA = true
+                            } label: {
+                                Label("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus")
+                            }
+                            Button {
+                                Task { await startInstallFromUrl() }
+                            } label: {
+                                Label("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus")
+                            }
                         }
-                    }
 
-                    systemTile(
-                        title: "lc.tabView.sources".loc,
-                        symbol: "books.vertical.fill",
-                        colors: [Color(red: 99/255, green: 102/255, blue: 241/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
-                        index: chunk.count + 1
-                    ) {
-                        activeSheet = .sources
-                    }
+                        systemTile(
+                            title: "lc.tabView.sources".loc,
+                            symbol: "books.vertical.fill",
+                            colors: [Color(red: 99/255, green: 102/255, blue: 241/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
+                            index: chunk.count + 1
+                        ) {
+                            activeSheet = .sources
+                        }
 
-                    systemTile(
-                        title: "lc.tabView.tweaks".loc,
-                        symbol: "wrench.and.screwdriver.fill",
-                        colors: [Color(red: 251/255, green: 146/255, blue: 60/255), Color(red: 234/255, green: 88/255, blue: 12/255)],
-                        index: chunk.count + 2
-                    ) {
-                        activeSheet = .tweaks
+                        systemTile(
+                            title: "lc.tabView.tweaks".loc,
+                            symbol: "wrench.and.screwdriver.fill",
+                            colors: [Color(red: 251/255, green: 146/255, blue: 60/255), Color(red: 234/255, green: 88/255, blue: 12/255)],
+                            index: chunk.count + 2
+                        ) {
+                            activeSheet = .tweaks
+                        }
                     }
                 }
+                .padding(.horizontal, isWideLayout ? 32 : 18)
+                .padding(.top, hasWidgets ? 2 : (isCompactLandscape ? 8 : 16))
             }
-            .padding(.horizontal, isWideLayout ? 32 : 18)
-            .padding(.top, (pageIndex == 0 && !widgetStore.widgets.isEmpty) ? 2 : 16)
 
             Spacer(minLength: 0)
         }
-        .padding(.bottom, isCompactLandscape ? 88 : 138)
+        .padding(.bottom, isCompactLandscape ? 88 : 146)
         .frame(maxWidth: isLandscape ? 1100 : 900)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -718,14 +766,15 @@ struct LCSpringBoardView: View {
         }
     }
 
-    /// Displays all added widgets on Page 0 grouped into iPhone-style rows (1 medium or 2 small per row).
+    /// Displays the widgets assigned to this specific Home page (max 2 rows in Portrait, 1 row in compact Landscape).
     @ViewBuilder
-    private var widgetSection: some View {
-        VStack(spacing: 14) {
-            ForEach(Array(widgetRows.enumerated()), id: \.offset) { rowIdx, row in
+    private func widgetSection(rows: [[LCWidgetItem]]) -> some View {
+        let capHeight: CGFloat? = isCompactLandscape ? 132 : nil
+        VStack(spacing: isCompactLandscape ? 10 : 14) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
                 if let first = row.first, first.size == .medium {
                     let angle: Double = isEditing ? (rowIdx.isMultiple(of: 2) ? (jigglePhase ? 0.9 : -0.9) : (jigglePhase ? -0.9 : 0.9)) : 0
-                    LCHomeWidgetView(item: first, isEditing: isEditing, jiggleAngle: angle) {
+                    LCHomeWidgetView(item: first, isEditing: isEditing, jiggleAngle: angle, maxHeightOverride: capHeight) {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                             widgetStore.removeWidget(id: first.id)
                         }
@@ -734,7 +783,7 @@ struct LCSpringBoardView: View {
                     HStack(spacing: 14) {
                         ForEach(Array(row.enumerated()), id: \.element.id) { idx, w in
                             let angle: Double = isEditing ? ((rowIdx + idx).isMultiple(of: 2) ? (jigglePhase ? 1.1 : -1.1) : (jigglePhase ? -1.1 : 1.1)) : 0
-                            LCHomeWidgetView(item: w, isEditing: isEditing, jiggleAngle: angle) {
+                            LCHomeWidgetView(item: w, isEditing: isEditing, jiggleAngle: angle, maxHeightOverride: capHeight) {
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                                     widgetStore.removeWidget(id: w.id)
                                 }

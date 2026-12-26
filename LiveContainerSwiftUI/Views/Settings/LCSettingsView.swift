@@ -296,17 +296,17 @@ struct LCSettingsView: View {
                 
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("LiveContainer — iOS 18 Edition")
+                        Text("Alt Container")
                             .font(.headline)
-                        Text("An enhanced alternative edition of LiveContainer featuring an iOS 18 Home Screen, interactive Widgets, App Library, Game Hub, Video/GIF Wallpapers, and a Side Multitask Drawer.")
+                        Text("An enhanced alternative edition of LiveContainer featuring an iOS 18 Home Screen, interactive Widgets, App Library, Landscape layout, In-App Notifications, Video/GIF Wallpapers, and a Side Multitask Drawer.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 2)
                     HStack {
                         Image("GitHub")
-                        Button("kogayduoc-droid/LiveContainer-iOS18") {
-                            UIApplication.shared.open(URL(string: "https://github.com/kogayduoc-droid/LiveContainer-iOS18")!)
+                        Button("kogayduoc-droid/AltContainer") {
+                            UIApplication.shared.open(URL(string: "https://github.com/kogayduoc-droid/AltContainer")!)
                         }
                     }
                     HStack {
@@ -330,7 +330,7 @@ struct LCSettingsView: View {
                 } header: {
                     Text("lc.settings.about".loc)
                 } footer: {
-                    Text("LiveContainer — iOS 18 Edition is an unofficial community UI edition built on upstream LiveContainer. " + "lc.settings.warning".loc)
+                    Text("Alt Container is an unofficial community UI edition built on upstream LiveContainer. " + "lc.settings.warning".loc)
                 }
                 
                 VStack{

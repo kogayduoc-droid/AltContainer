@@ -297,6 +297,7 @@ struct LCHomeWidgetView: View {
     let item: LCWidgetItem
     let isEditing: Bool
     let jiggleAngle: Double
+    var maxHeightOverride: CGFloat? = nil
     var onRemove: () -> Void
 
     @EnvironmentObject private var sharedModel: SharedModel
@@ -307,11 +308,19 @@ struct LCHomeWidgetView: View {
         CGFloat(min(max(widgetScale, 0.75), 1.35))
     }
 
+    private var resolvedHeight: CGFloat {
+        let base = 146 * clampedScale
+        if let maxH = maxHeightOverride {
+            return min(base, maxH)
+        }
+        return base
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             widgetBody
                 .frame(maxWidth: .infinity)
-                .frame(height: 146 * clampedScale)
+                .frame(height: resolvedHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
