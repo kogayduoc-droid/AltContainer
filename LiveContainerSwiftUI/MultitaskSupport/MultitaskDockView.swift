@@ -263,7 +263,7 @@ class AppInfoProvider {
         }
     }
 
-    public func isAppActive(_ app: DockAppModel) -> Bool {
+    func isAppActive(_ app: DockAppModel) -> Bool {
         guard let view = app.view else { return false }
         return !view.isHidden && view.alpha > 0.1
     }
