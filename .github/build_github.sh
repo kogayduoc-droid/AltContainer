@@ -1,7 +1,7 @@
 set -eux
 
 # copy lc
-curl -fsSL -o dylibify_main.m https://raw.githubusercontent.com/LiveContainer/dylibify/main/main.m
+curl -fsSL -o dylibify_main.m https://raw.githubusercontent.com/LiveContainer/dylibify/master/main.m
 clang dylibify_main.m -framework Foundation -fobjc-arc -o dylibify
 chmod +x dylibify
 
