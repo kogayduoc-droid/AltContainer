@@ -282,21 +282,60 @@
     [self.view layoutIfNeeded];
     if (self.isMaximized) {
         self.isMaximized = NO;
-        [self updateVerticalConstraints];
-        updateSettingsBlock = ^(UIMutableApplicationSceneSettings *settings) {
-            [self updateWindowedFrameWithSettings:settings];
-        };
-        CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
-        CGRect newFrame = CGRectMake(self.originalFrame.origin.x * maxFrame.size.width, self.originalFrame.origin.y * maxFrame.size.height, self.originalFrame.size.width, self.originalFrame.size.height);
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        UIEdgeInsets safeArea = self.view.window.safeAreaInsets;
+        CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, safeArea);
+        CGFloat w = self.originalFrame.size.width;
+        CGFloat h = self.originalFrame.size.height;
+        if (w < 120 || h < 120) {
+            w = MIN(360, maxFrame.size.width * 0.86);
+            h = MIN(540, maxFrame.size.height * 0.72);
+        }
+        w = MIN(w, maxFrame.size.width);
+        h = MIN(h, maxFrame.size.height);
+        CGFloat x = self.originalFrame.origin.x * maxFrame.size.width;
+        CGFloat y = self.originalFrame.origin.y * maxFrame.size.height;
+        x = MAX(maxFrame.origin.x, MIN(CGRectGetMaxX(maxFrame) - w, x));
+        y = MAX(maxFrame.origin.y, MIN(CGRectGetMaxY(maxFrame) - h, y));
+        CGRect newFrame = CGRectMake(x, y, w, h);
+
+        BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
+        CGFloat navBarHeight = 44;
+        self.navigationBar.hidden = NO;
+        [NSLayoutConstraint deactivateConstraints:self.activatedVerticalConstraints];
+        if (bottomWindowBar) {
+            self.activatedVerticalConstraints = @[
+                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-navBarHeight],
+                [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
+            ];
+        } else {
+            self.activatedVerticalConstraints = @[
+                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:navBarHeight],
+                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+                [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
+            ];
+        }
+        [NSLayoutConstraint activateConstraints:self.activatedVerticalConstraints];
+
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.navigationBar.alpha = 1;
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.resizeHandle.alpha = 1;
-            
-            [self.appSceneVC updateSettingsWithBlock:updateSettingsBlock];
-            
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                settings.peripheryInsets = UIEdgeInsetsZero;
+                settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+                CGFloat contentH = MAX(100, (newFrame.size.height - navBarHeight) / self.scaleRatio);
+                CGFloat contentW = MAX(100, newFrame.size.width / self.scaleRatio);
+                if (UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
+                    settings.frame = CGRectMake(0, 0, contentH, contentW);
+                } else {
+                    settings.frame = CGRectMake(0, 0, contentW, contentH);
+                }
+            }];
             UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
             UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];

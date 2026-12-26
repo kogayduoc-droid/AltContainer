@@ -141,6 +141,7 @@ struct LCSpringBoardView: View {
     @ObservedObject private var widgetStore = LCWidgetStore.shared
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     // iOS 18 Home Screen settings (shared with LCSettingsView)
     @AppStorage("LCiOS18Theme", store: LCUtils.appGroupUserDefault) private var themeSetting: String = "system"
@@ -186,6 +187,7 @@ struct LCSpringBoardView: View {
     // Toast feedback & orientation
     @State private var toastMessage: String?
     @State private var isLandscape: Bool = false
+    @State private var screenHeight: CGFloat = UIScreen.main.bounds.height
 
     private var isDark: Bool {
         switch themeSetting {
@@ -211,18 +213,19 @@ struct LCSpringBoardView: View {
         !isDark && !dimWallpaper
     }
 
-    private var isWideLayout: Bool {
-        horizontalSizeClass == .regular || isLandscape
+    /// True on EVERY iPhone (including Plus / Pro Max) when rotated to landscape.
+    private var isCompactLandscape: Bool {
+        isLandscape && (verticalSizeClass == .compact || screenHeight < 520)
     }
 
-    private var isCompactLandscape: Bool {
-        isLandscape && horizontalSizeClass != .regular
+    private var isWideLayout: Bool {
+        !isCompactLandscape && (horizontalSizeClass == .regular || isLandscape)
     }
 
     private var columnCount: Int {
-        if isLandscape {
-            return largeIcons ? 5 : 6
-        } else if horizontalSizeClass == .regular {
+        if isCompactLandscape {
+            return largeIcons ? 4 : 5
+        } else if isWideLayout {
             return largeIcons ? 5 : 6
         } else {
             return largeIcons ? 3 : 4
@@ -235,9 +238,9 @@ struct LCSpringBoardView: View {
 
     private var iconDimension: CGFloat {
         if isCompactLandscape {
-            return largeIcons ? 58 : 50
+            return largeIcons ? 56 : 50
         } else if largeIcons {
-            return isWideLayout ? 78 : 72
+            return isWideLayout ? 76 : 70
         } else {
             return isWideLayout ? 66 : 62
         }
@@ -295,7 +298,7 @@ struct LCSpringBoardView: View {
     }
 
     private var maxIconRowsPerPage: Int {
-        if isCompactLandscape { return 2 }
+        if isCompactLandscape { return 3 }
         return largeIcons ? 4 : 5
     }
 
@@ -382,26 +385,50 @@ struct LCSpringBoardView: View {
             VStack(spacing: 0) {
                 topBar
 
-                ZStack(alignment: .bottom) {
-                    TabView(selection: $page) {
-                        ForEach(0..<pageCount, id: \.self) { index in
-                            Group {
-                                if index < homePages.count {
-                                    homeGridPage(homePages[index], pageIndex: index)
-                                } else {
-                                    appLibraryPage
-                                }
-                            }
-                            .tag(index)
+                if isLandscape {
+                    HStack(spacing: 0) {
+                        if page < homePages.count {
+                            leftLandscapeDock
+                                .transition(.move(edge: .leading).combined(with: .opacity))
                         }
-                    }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
 
-                    bottomArea
-                        .opacity(page < homePages.count ? 1 : 0)
-                        .offset(y: page < homePages.count ? 0 : 28)
-                        .allowsHitTesting(page < homePages.count)
-                        .animation(.easeOut(duration: 0.22), value: page)
+                        TabView(selection: $page) {
+                            ForEach(0..<pageCount, id: \.self) { index in
+                                Group {
+                                    if index < homePages.count {
+                                        homeGridPage(homePages[index], pageIndex: index)
+                                    } else {
+                                        appLibraryPage
+                                    }
+                                }
+                                .tag(index)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+                    }
+                    .animation(.easeOut(duration: 0.22), value: page)
+                } else {
+                    ZStack(alignment: .bottom) {
+                        TabView(selection: $page) {
+                            ForEach(0..<pageCount, id: \.self) { index in
+                                Group {
+                                    if index < homePages.count {
+                                        homeGridPage(homePages[index], pageIndex: index)
+                                    } else {
+                                        appLibraryPage
+                                    }
+                                }
+                                .tag(index)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+
+                        bottomArea
+                            .opacity(page < homePages.count ? 1 : 0)
+                            .offset(y: page < homePages.count ? 0 : 28)
+                            .allowsHitTesting(page < homePages.count)
+                            .animation(.easeOut(duration: 0.22), value: page)
+                    }
                 }
             }
 
@@ -436,9 +463,11 @@ struct LCSpringBoardView: View {
             GeometryReader { geo in
                 Color.clear
                     .onAppear {
+                        screenHeight = geo.size.height
                         isLandscape = geo.size.width > geo.size.height
                     }
                     .onChange(of: geo.size) { newSize in
+                        screenHeight = newSize.height
                         let landscape = newSize.width > newSize.height
                         if landscape != isLandscape {
                             isLandscape = landscape
@@ -745,7 +774,7 @@ struct LCSpringBoardView: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.bottom, isCompactLandscape ? 88 : 146)
+        .padding(.bottom, isLandscape ? 8 : 146)
         .frame(maxWidth: isLandscape ? 1100 : 900)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -769,7 +798,7 @@ struct LCSpringBoardView: View {
     /// Displays the widgets assigned to this specific Home page (max 2 rows in Portrait, 1 row in compact Landscape).
     @ViewBuilder
     private func widgetSection(rows: [[LCWidgetItem]]) -> some View {
-        let capHeight: CGFloat? = isCompactLandscape ? 132 : nil
+        let capHeight: CGFloat? = isCompactLandscape ? 124 : nil
         VStack(spacing: isCompactLandscape ? 10 : 14) {
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
                 if let first = row.first, first.size == .medium {
@@ -826,13 +855,12 @@ struct LCSpringBoardView: View {
     }
 
     private var appLibraryPage: some View {
-        let folderColumns = [
-            GridItem(.flexible(), spacing: 18),
-            GridItem(.flexible(), spacing: 18)
-        ]
+        let colCount = isLandscape ? 4 : 2
+        let colSpacing: CGFloat = isLandscape ? 14 : 18
+        let folderColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: colCount)
 
         return ScrollView(showsIndicators: false) {
-            VStack(spacing: 18) {
+            VStack(spacing: isLandscape ? 12 : 18) {
                 // App Library Search Bar
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) {
@@ -841,24 +869,24 @@ struct LCSpringBoardView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: isLandscape ? 13.5 : 15, weight: .semibold))
                         Text(lcUI("app_library_search"))
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.system(size: isLandscape ? 14 : 16, weight: .medium))
                     }
                     .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.75) : .white.opacity(0.82))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .frame(maxWidth: isLandscape ? 420 : .infinity)
+                    .frame(height: isLandscape ? 36 : 44)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: isLandscape ? 12 : 16, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: isLandscape ? 12 : 16, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
                     }
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 12)
+                .padding(.top, isLandscape ? 6 : 12)
 
                 // Category Folders + Hidden Folder (just like iPhone App Library)
-                LazyVGrid(columns: folderColumns, spacing: 20) {
+                LazyVGrid(columns: folderColumns, spacing: isLandscape ? 14 : 20) {
                     ForEach(libraryCategories) { category in
                         libraryFolderCard(title: category.title, folderApps: category.apps)
                     }
@@ -867,9 +895,9 @@ struct LCSpringBoardView: View {
                     hiddenLibraryFolderCard
                 }
             }
-            .padding(.horizontal, isWideLayout ? 32 : 20)
-            .padding(.bottom, 36)
-            .frame(maxWidth: 700)
+            .padding(.horizontal, isLandscape ? 24 : (isWideLayout ? 32 : 20))
+            .padding(.bottom, isLandscape ? 18 : 36)
+            .frame(maxWidth: isLandscape ? 820 : 700)
             .frame(maxWidth: .infinity)
         }
     }
@@ -1345,13 +1373,12 @@ struct LCSpringBoardView: View {
     }
 
     private var dockView: some View {
-        let dockIconSize: CGFloat = isCompactLandscape ? 46 : (isWideLayout ? 60 : 58)
-        let dockLimit = isLandscape ? 5 : 3
-        let dockApps = Array(apps.prefix(dockLimit))
-        let dockSpacing: CGFloat = isCompactLandscape ? 14 : 18
-        let dockCorner: CGFloat = isCompactLandscape ? 24 : 32
+        let dockIconSize: CGFloat = iconDimension
+        let dockApps = Array(apps.prefix(3))
+        let dockCorner: CGFloat = 34
 
-        return HStack(spacing: dockSpacing) {
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
             ForEach(dockApps, id: \.self) { app in
                 Button {
                     handleAppTap(app)
@@ -1363,68 +1390,113 @@ struct LCSpringBoardView: View {
                     Button { handleAppTap(app, skipContainerPicker: true) } label: { Label("lc.appBanner.run".loc, systemImage: "play.fill") }
                     Button { activeSheet = .appSettings(app) } label: { Label("lc.tabView.settings".loc, systemImage: "gearshape") }
                 }
+                Spacer(minLength: 0)
             }
 
-            // Settings gear icon in Dock (tap for Full Settings, long-press for Quick iOS 18 Customize)
-            Button {
-                activeSheet = .settings
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: dockIconSize * 0.225, style: .continuous)
-                        .fill(
-                            iconStyle == "tinted"
-                            ? LinearGradient(colors: [Color(white: 0.22), Color(white: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            : LinearGradient(
-                                colors: [Color(red: 199/255, green: 199/255, blue: 204/255), Color(red: 99/255, green: 99/255, blue: 102/255)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: dockIconSize * 0.44, weight: .medium))
-                        .foregroundColor(iconStyle == "tinted" ? accentColor : .white)
-                }
-                .frame(width: dockIconSize, height: dockIconSize)
-                .overlay {
-                    RoundedRectangle(cornerRadius: dockIconSize * 0.225, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
-                }
-                .shadow(color: .black.opacity(0.34), radius: 9, y: 4)
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-                Button {
-                    activeSheet = .customize
-                } label: {
-                    Label(lcUI("customize_home"), systemImage: "paintbrush")
-                }
-                Button {
-                    activeSheet = .settings
-                } label: {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape")
-                }
-                if sharedModel.multiLCStatus != 2 {
-                    Button {
-                        activeSheet = .sources
-                    } label: {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
-                    }
-                    Button {
-                        activeSheet = .tweaks
-                    } label: {
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                    }
-                }
-            }
+            dockSettingsButton(size: dockIconSize)
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, isCompactLandscape ? 8 : 12)
-        .padding(.horizontal, isCompactLandscape ? 14 : 16)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: isWideLayout ? 560 : .infinity)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: dockCorner, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: dockCorner, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
         }
         .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+    }
+
+    /// Vertical frosted-glass Hotbar docked on the LEFT edge when rotated to Landscape.
+    private var leftLandscapeDock: some View {
+        let dockIconSize: CGFloat = isCompactLandscape ? 48 : 56
+        let dockApps = Array(apps.prefix(3))
+        let dockCorner: CGFloat = isCompactLandscape ? 24 : 30
+
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(spacing: isCompactLandscape ? 12 : 16) {
+                ForEach(dockApps, id: \.self) { app in
+                    Button {
+                        handleAppTap(app)
+                    } label: {
+                        styledAppIcon(app, size: dockIconSize)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button { handleAppTap(app, skipContainerPicker: true) } label: { Label("lc.appBanner.run".loc, systemImage: "play.fill") }
+                        Button { activeSheet = .appSettings(app) } label: { Label("lc.tabView.settings".loc, systemImage: "gearshape") }
+                    }
+                }
+
+                dockSettingsButton(size: dockIconSize)
+            }
+            .padding(.vertical, isCompactLandscape ? 12 : 16)
+            .padding(.horizontal, isCompactLandscape ? 10 : 12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: dockCorner, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: dockCorner, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.32), radius: 18, x: 4, y: 6)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
+    }
+
+    private func dockSettingsButton(size dockIconSize: CGFloat) -> some View {
+        Button {
+            activeSheet = .settings
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: dockIconSize * 0.225, style: .continuous)
+                    .fill(
+                        iconStyle == "tinted"
+                        ? LinearGradient(colors: [Color(white: 0.22), Color(white: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        : LinearGradient(
+                            colors: [Color(red: 199/255, green: 199/255, blue: 204/255), Color(red: 99/255, green: 99/255, blue: 102/255)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: dockIconSize * 0.44, weight: .medium))
+                    .foregroundColor(iconStyle == "tinted" ? accentColor : .white)
+            }
+            .frame(width: dockIconSize, height: dockIconSize)
+            .overlay {
+                RoundedRectangle(cornerRadius: dockIconSize * 0.225, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.34), radius: 9, y: 4)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                activeSheet = .customize
+            } label: {
+                Label(lcUI("customize_home"), systemImage: "paintbrush")
+            }
+            Button {
+                activeSheet = .settings
+            } label: {
+                Label("lc.tabView.settings".loc, systemImage: "gearshape")
+            }
+            if sharedModel.multiLCStatus != 2 {
+                Button {
+                    activeSheet = .sources
+                } label: {
+                    Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                }
+                Button {
+                    activeSheet = .tweaks
+                } label: {
+                    Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                }
+            }
+        }
     }
 
     // MARK: - Spotlight Overlay
