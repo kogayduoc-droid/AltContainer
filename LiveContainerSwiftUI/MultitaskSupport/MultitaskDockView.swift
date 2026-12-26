@@ -146,13 +146,13 @@ class AppInfoProvider {
         static let minAdaptiveDockWidth: CGFloat = 50.0
         static let minAdaptiveIconSize: CGFloat = 10.0
         static let maxIconSize: CGFloat = 100.0
-        static let minCollapsedHeight: CGFloat = 116.0
-        static let collapsedBarWidth: CGFloat = 24.0
+        static let minCollapsedHeight: CGFloat = 180.0
+        static let collapsedBarWidth: CGFloat = 48.0
         static let expandedBarHeight: CGFloat = 78.0
         static let expandedHorizontalMargin: CGFloat = 14.0
         static let minCollapsedButtonSize: CGFloat = 44.0
         static let maxCollapsedButtonSize: CGFloat = 80.0
-        static let initialDockShowHeight: CGFloat = 116.0
+        static let initialDockShowHeight: CGFloat = 180.0
 
         // MARK: - Margins & Padding
         static let adaptiveWidthVerticalMargin: CGFloat = 20.0
@@ -630,6 +630,30 @@ class AppInfoProvider {
             }
         }
     }
+
+    func closeMultitaskWindow(uuid: String) {
+        DispatchQueue.main.async {
+            if let app = self.apps.first(where: { $0.appUUID == uuid }),
+               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
+                vc.appSceneVC.terminate()
+            }
+            self.removeRunningApp(uuid)
+        }
+    }
+
+    func minimizeMultitaskWindow(uuid: String) {
+        DispatchQueue.main.async {
+            if let app = self.apps.first(where: { $0.appUUID == uuid }),
+               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
+                app.view?.layer.removeAllAnimations()
+                vc.minimizeWindow()
+            }
+            self.refreshActiveStates()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                self.refreshActiveStates()
+            }
+        }
+    }
     
     @objc public func toggleDockCollapse() {
         DispatchQueue.main.async {
@@ -794,27 +818,28 @@ public struct MultitaskDockSwiftView: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dockManager.apps.count)
     }
 
-    /// Fixed vertical pill bar on the right edge (iOS-style side navigation handle).
+    /// Fixed vertical pill bar on the right edge (large 48x180 invisible touch hitbox).
     /// Swipe left or tap to elongate into the full all-apps drawer.
     private var collapsedSideHandleBar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             Capsule()
                 .fill(Color.white.opacity(0.92))
-                .frame(width: 5, height: 84)
+                .frame(width: 6, height: 96)
                 .shadow(color: .black.opacity(0.45), radius: 3, x: -1, y: 0)
                 .padding(.trailing, 5)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white.opacity(0.001))
         .contentShape(Rectangle())
         .onTapGesture {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             dockManager.setDockCollapsed(false)
         }
         .gesture(
-            DragGesture(minimumDistance: 8)
+            DragGesture(minimumDistance: 4)
                 .onEnded { value in
-                    if value.translation.width < -10 {
+                    if value.translation.width < -6 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(false)
                     }
@@ -864,8 +889,9 @@ public struct MultitaskDockSwiftView: View {
             // Vertical collapse handle at the right edge (tap or swipe right to collapse)
             Capsule()
                 .fill(Color.white.opacity(0.45))
-                .frame(width: 4, height: 34)
-                .padding(.trailing, 2)
+                .frame(width: 5, height: 38)
+                .padding(.horizontal, 3)
+                .contentShape(Rectangle())
                 .onTapGesture {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     dockManager.setDockCollapsed(true)
@@ -919,44 +945,117 @@ struct DrawerAppItemView: View {
     }
 
     var body: some View {
-        Button {
+        ZStack(alignment: .topTrailing) {
+            iconImage
+                .frame(width: iconSize, height: iconSize)
+                .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous))
+                .opacity(entry.state == .stopped ? 0.85 : 1.0)
+                .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+
+            if let dotColor {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 11, height: 11)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color.black.opacity(0.65), lineWidth: 1.5)
+                    }
+                    .shadow(color: dotColor.opacity(0.75), radius: 3)
+                    .offset(x: 3, y: -3)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            // Double-tap: close/terminate this app's running pop-up
+            if let running = entry.runningDockApp {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                dockManager.closeMultitaskWindow(uuid: running.appUUID)
+            }
+        }
+        .onTapGesture(count: 1) {
+            // Single-tap: bring running pop-up to front, or launch in Multitask pop-up mode
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             if let running = entry.runningDockApp {
                 let _ = dockManager.bringMultitaskViewToFront(uuid: running.appUUID, from: nil)
                 dockManager.refreshActiveStates()
                 dockManager.setDockCollapsed(true)
             } else if let model = entry.appModel {
-                dockManager.setDockCollapsed(true)
-                Task {
-                    do {
-                        try await model.runApp(multitask: true)
-                    } catch {
-                        lcShowError(error.localizedDescription)
+                launchApp(model, multitask: true)
+            }
+        }
+        .contextMenu {
+            if let running = entry.runningDockApp {
+                Button {
+                    let _ = dockManager.bringMultitaskViewToFront(uuid: running.appUUID, from: nil)
+                    dockManager.refreshActiveStates()
+                    dockManager.setDockCollapsed(true)
+                } label: {
+                    Label("Show Pop-up", systemImage: "macwindow")
+                }
+
+                if entry.state == .active {
+                    Button {
+                        dockManager.minimizeMultitaskWindow(uuid: running.appUUID)
+                    } label: {
+                        Label("Minimize Pop-up", systemImage: "minus.rectangle")
                     }
                 }
-            }
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                iconImage
-                    .frame(width: iconSize, height: iconSize)
-                    .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous))
-                    .opacity(entry.state == .stopped ? 0.85 : 1.0)
-                    .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
 
-                if let dotColor {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 11, height: 11)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(Color.black.opacity(0.65), lineWidth: 1.5)
-                        }
-                        .shadow(color: dotColor.opacity(0.75), radius: 3)
-                        .offset(x: 3, y: -3)
+                if let model = entry.appModel {
+                    Button {
+                        launchApp(model, multitask: false)
+                    } label: {
+                        Label("Open Fullscreen", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    dockManager.closeMultitaskWindow(uuid: running.appUUID)
+                } label: {
+                    Label("Close Pop-up", systemImage: "xmark.circle")
+                }
+            } else if let model = entry.appModel {
+                Button {
+                    launchApp(model, multitask: true)
+                } label: {
+                    Label("Open as Pop-up", systemImage: "rectangle.on.rectangle")
+                }
+
+                Button {
+                    launchApp(model, multitask: false)
+                } label: {
+                    Label("lc.appBanner.run".loc, systemImage: "play.fill")
+                }
+
+                Button {
+                    openDataFolder(model)
+                } label: {
+                    Label("lc.appBanner.openDataFolder".loc, systemImage: "folder")
                 }
             }
         }
-        .buttonStyle(.plain)
+    }
+
+    private func launchApp(_ model: LCAppModel, multitask: Bool) {
+        dockManager.setDockCollapsed(true)
+        Task {
+            do {
+                try await model.runApp(multitask: multitask)
+            } catch {
+                lcShowError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func openDataFolder(_ model: LCAppModel) {
+        guard let folderName = model.uiSelectedContainer?.folderName,
+              let url = URL(string: "shareddocuments://\(LCPath.dataPath.path)/\(folderName)") else {
+            return
+        }
+        UIApplication.shared.open(url)
     }
 
     @ViewBuilder
