@@ -53,6 +53,15 @@ struct LCSettingsView: View {
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage("LCiOS18UseClassicUI", store: LCUtils.appGroupUserDefault) var useClassicUI = false
+    @AppStorage("LCiOS18Theme", store: LCUtils.appGroupUserDefault) var ios18Theme: String = "system"
+    @AppStorage("LCiOS18IconStyle", store: LCUtils.appGroupUserDefault) var ios18IconStyle: String = "light"
+    @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) var ios18Accent: String = "cobalt"
+    @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) var ios18LargeIcons: Bool = false
+    @AppStorage("LCiOS18DimWallpaper", store: LCUtils.appGroupUserDefault) var ios18DimWallpaper: Bool = false
+    @AppStorage("LCiOS18ShowSearchBar", store: LCUtils.appGroupUserDefault) var ios18ShowSearchBar: Bool = true
+    @AppStorage("LCiOS18OpenAsPopup", store: LCUtils.appGroupUserDefault) var ios18OpenAsPopup: Bool = false
+    @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) var ios18AskContainerOnLaunch: Bool = true
     
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
@@ -209,6 +218,63 @@ struct LCSettingsView: View {
                         Toggle(isOn: $darkModeIcon) {
                             Text("lc.settings.darkModeIcon".loc)
                         }
+                    }
+                    Toggle("Use Classic Tab UI", isOn: $useClassicUI)
+
+                    if !useClassicUI {
+                        HStack {
+                            Text("Theme")
+                            Spacer()
+                            Picker("Theme", selection: $ios18Theme) {
+                                Text("Light").tag("light")
+                                Text("Dark").tag("dark")
+                                Text("Auto").tag("system")
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 200)
+                        }
+                        HStack {
+                            Text("iOS 18 Icons")
+                            Spacer()
+                            Picker("iOS 18 Icons", selection: $ios18IconStyle) {
+                                Text("Light").tag("light")
+                                Text("Dark").tag("dark")
+                                Text("Tinted").tag("tinted")
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 200)
+                        }
+                        HStack {
+                            Text("Accent Color")
+                            Spacer()
+                            HStack(spacing: 10) {
+                                ForEach(LCiOS18Accent.allCases) { item in
+                                    Button {
+                                        ios18Accent = item.rawValue
+                                    } label: {
+                                        Circle()
+                                            .fill(item.color)
+                                            .frame(width: 22, height: 22)
+                                            .overlay {
+                                                if ios18Accent == item.rawValue {
+                                                    Circle()
+                                                        .strokeBorder(Color.primary, lineWidth: 2)
+                                                        .padding(-3)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        Toggle("Large Icons", isOn: $ios18LargeIcons)
+                        Toggle("Dim Wallpaper", isOn: $ios18DimWallpaper)
+                        Toggle("Show Search Pill", isOn: $ios18ShowSearchBar)
+                        if #available(iOS 16.1, *) {
+                            Toggle("Open Apps as Pop-up", isOn: $ios18OpenAsPopup)
+                        }
+                        Toggle("Ask Container on Launch", isOn: $ios18AskContainerOnLaunch)
+                        LCWallpaperPickerRows()
                     }
                     
                 } header: {

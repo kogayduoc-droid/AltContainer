@@ -18,36 +18,43 @@ struct LCTabView: View {
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
+    @AppStorage("LCiOS18UseClassicUI", store: LCUtils.appGroupUserDefault) private var useClassicUI = false
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
-        TabView(selection: $sharedModel.selectedTab) {
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCSourcesView()
-                    .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+        Group {
+            if useClassicUI {
+                TabView(selection: $sharedModel.selectedTab) {
+                    if DataManager.shared.model.multiLCStatus != 2 {
+                        LCSourcesView()
+                            .tabItem {
+                                Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                            }
+                            .tag(LCTabIdentifier.sources)
                     }
-                    .tag(LCTabIdentifier.sources)
-            }
-            LCAppListView()
-                .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
-                }
-                .tag(LCTabIdentifier.apps)
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCTweaksView()
-                    .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                    LCAppListView()
+                        .tabItem {
+                            Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                        }
+                        .tag(LCTabIdentifier.apps)
+                    if DataManager.shared.model.multiLCStatus != 2 {
+                        LCTweaksView()
+                            .tabItem{
+                                Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                            }
+                            .tag(LCTabIdentifier.tweaks)
                     }
-                    .tag(LCTabIdentifier.tweaks)
-            }
-            
-            LCSettingsView()
-                .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                    
+                    LCSettingsView()
+                        .tabItem {
+                            Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                        }
+                        .tag(LCTabIdentifier.settings)
                 }
-                .tag(LCTabIdentifier.settings)
+            } else {
+                LCSpringBoardView()
+            }
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
