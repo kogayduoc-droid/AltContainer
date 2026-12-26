@@ -183,8 +183,9 @@ struct LCSpringBoardView: View {
     @StateObject private var installReplaceAlert = AlertHelper<AppReplaceOption>()
     @StateObject private var installUrlInput = InputHelper()
 
-    // Toast feedback
+    // Toast feedback & orientation
     @State private var toastMessage: String?
+    @State private var isLandscape: Bool = false
 
     private var isDark: Bool {
         switch themeSetting {
@@ -211,11 +212,17 @@ struct LCSpringBoardView: View {
     }
 
     private var isWideLayout: Bool {
-        horizontalSizeClass == .regular
+        horizontalSizeClass == .regular || isLandscape
+    }
+
+    private var isCompactLandscape: Bool {
+        isLandscape && horizontalSizeClass != .regular
     }
 
     private var columnCount: Int {
-        if isWideLayout {
+        if isLandscape {
+            return largeIcons ? 5 : 6
+        } else if horizontalSizeClass == .regular {
             return largeIcons ? 5 : 6
         } else {
             return largeIcons ? 3 : 4
@@ -223,14 +230,16 @@ struct LCSpringBoardView: View {
     }
 
     private var iconColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: isWideLayout ? 20 : 12), count: columnCount)
+        Array(repeating: GridItem(.flexible(), spacing: isCompactLandscape ? 10 : (isWideLayout ? 20 : 12)), count: columnCount)
     }
 
     private var iconDimension: CGFloat {
-        if largeIcons {
-            return isWideLayout ? 80 : 72
+        if isCompactLandscape {
+            return largeIcons ? 58 : 50
+        } else if largeIcons {
+            return isWideLayout ? 78 : 72
         } else {
-            return isWideLayout ? 68 : 62
+            return isWideLayout ? 66 : 62
         }
     }
 
@@ -251,19 +260,49 @@ struct LCSpringBoardView: View {
     }
     private var hiddenApps: [LCAppModel] { sortManager.sortedHiddenApps }
 
+    private var widgetRows: [[LCWidgetItem]] {
+        var rows: [[LCWidgetItem]] = []
+        var pendingSmall: [LCWidgetItem] = []
+        for w in widgetStore.widgets {
+            if w.size == .medium {
+                if !pendingSmall.isEmpty {
+                    rows.append(pendingSmall)
+                    pendingSmall = []
+                }
+                rows.append([w])
+            } else {
+                pendingSmall.append(w)
+                if pendingSmall.count == 2 {
+                    rows.append(pendingSmall)
+                    pendingSmall = []
+                }
+            }
+        }
+        if !pendingSmall.isEmpty {
+            rows.append(pendingSmall)
+        }
+        return rows
+    }
+
     private var widgetRowCount: Int {
-        guard !widgetStore.widgets.isEmpty else { return 0 }
-        // Show up to 1 row of widgets on page 0 (either 2 small widgets or 1 medium widget)
-        return 1
+        widgetRows.count
     }
 
     private var firstPageCapacity: Int {
         let baseCols = columnCount
-        let rowsOnPage0 = largeIcons ? (widgetRowCount > 0 ? 2 : 4) : (widgetRowCount > 0 ? 3 : 5)
-        return max(baseCols * rowsOnPage0 - 3, baseCols)
+        if isCompactLandscape {
+            let rowsForApps = widgetRowCount > 0 ? 1 : 2
+            return max(baseCols * rowsForApps - 3, baseCols)
+        }
+        let totalRows = largeIcons ? 4 : 5
+        let rowsForApps = max(1, totalRows - widgetRowCount * 2)
+        return max(baseCols * rowsForApps - 3, baseCols)
     }
 
     private var regularPageCapacity: Int {
+        if isCompactLandscape {
+            return max(columnCount * 2 - 3, columnCount)
+        }
         let rows = largeIcons ? 4 : 5
         return max(columnCount * rows - 3, columnCount * 2)
     }
@@ -302,26 +341,30 @@ struct LCSpringBoardView: View {
             VStack(spacing: 0) {
                 topBar
 
-                TabView(selection: $page) {
-                    ForEach(0..<pageCount, id: \.self) { index in
-                        Group {
-                            if index < appPages.count {
-                                homeGridPage(
-                                    appPages[index],
-                                    pageIndex: index,
-                                    isLastAppPage: index == appPages.count - 1
-                                )
-                            } else {
-                                appLibraryPage
+                ZStack(alignment: .bottom) {
+                    TabView(selection: $page) {
+                        ForEach(0..<pageCount, id: \.self) { index in
+                            Group {
+                                if index < appPages.count {
+                                    homeGridPage(
+                                        appPages[index],
+                                        pageIndex: index,
+                                        isLastAppPage: index == appPages.count - 1
+                                    )
+                                } else {
+                                    appLibraryPage
+                                }
                             }
+                            .tag(index)
                         }
-                        .tag(index)
                     }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                    .tabViewStyle(.page(indexDisplayMode: .never))
 
-                if page < appPages.count {
                     bottomArea
+                        .opacity(page < appPages.count ? 1 : 0)
+                        .offset(y: page < appPages.count ? 0 : 28)
+                        .allowsHitTesting(page < appPages.count)
+                        .animation(.easeOut(duration: 0.22), value: page)
                 }
             }
 
@@ -350,6 +393,20 @@ struct LCSpringBoardView: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(90)
+            }
+        }
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        isLandscape = geo.size.width > geo.size.height
+                    }
+                    .onChange(of: geo.size) { newSize in
+                        let landscape = newSize.width > newSize.height
+                        if landscape != isLandscape {
+                            isLandscape = landscape
+                        }
+                    }
             }
         }
         .accentColor(accentColor)
@@ -640,7 +697,8 @@ struct LCSpringBoardView: View {
 
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: 900)
+        .padding(.bottom, isCompactLandscape ? 88 : 138)
+        .frame(maxWidth: isLandscape ? 1100 : 900)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.5) {
@@ -660,30 +718,33 @@ struct LCSpringBoardView: View {
         }
     }
 
-    /// Displays the top row of widgets on Page 0 (either 1 medium widget or 2 small widgets side-by-side).
+    /// Displays all added widgets on Page 0 grouped into iPhone-style rows (1 medium or 2 small per row).
     @ViewBuilder
     private var widgetSection: some View {
-        let items = widgetStore.widgets
-        if let first = items.first, first.size == .medium {
-            let angle: Double = isEditing ? (jigglePhase ? 0.9 : -0.9) : 0
-            LCHomeWidgetView(item: first, isEditing: isEditing, jiggleAngle: angle) {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    widgetStore.removeWidget(id: first.id)
-                }
-            }
-        } else {
-            let pair = Array(items.prefix(2))
-            HStack(spacing: 14) {
-                ForEach(Array(pair.enumerated()), id: \.element.id) { idx, w in
-                    let angle: Double = isEditing ? (idx.isMultiple(of: 2) ? (jigglePhase ? 1.1 : -1.1) : (jigglePhase ? -1.1 : 1.1)) : 0
-                    LCHomeWidgetView(item: w, isEditing: isEditing, jiggleAngle: angle) {
+        VStack(spacing: 14) {
+            ForEach(Array(widgetRows.enumerated()), id: \.offset) { rowIdx, row in
+                if let first = row.first, first.size == .medium {
+                    let angle: Double = isEditing ? (rowIdx.isMultiple(of: 2) ? (jigglePhase ? 0.9 : -0.9) : (jigglePhase ? -0.9 : 0.9)) : 0
+                    LCHomeWidgetView(item: first, isEditing: isEditing, jiggleAngle: angle) {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            widgetStore.removeWidget(id: w.id)
+                            widgetStore.removeWidget(id: first.id)
                         }
                     }
-                }
-                if pair.count == 1 {
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 146)
+                } else {
+                    HStack(spacing: 14) {
+                        ForEach(Array(row.enumerated()), id: \.element.id) { idx, w in
+                            let angle: Double = isEditing ? ((rowIdx + idx).isMultiple(of: 2) ? (jigglePhase ? 1.1 : -1.1) : (jigglePhase ? -1.1 : 1.1)) : 0
+                            LCHomeWidgetView(item: w, isEditing: isEditing, jiggleAngle: angle) {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                    widgetStore.removeWidget(id: w.id)
+                                }
+                            }
+                        }
+                        if row.count == 1 {
+                            Color.clear
+                                .frame(maxWidth: .infinity, maxHeight: 1)
+                        }
+                    }
                 }
             }
         }
@@ -717,8 +778,8 @@ struct LCSpringBoardView: View {
 
     private var appLibraryPage: some View {
         let folderColumns = [
-            GridItem(.flexible(), spacing: 16),
-            GridItem(.flexible(), spacing: 16)
+            GridItem(.flexible(), spacing: 18),
+            GridItem(.flexible(), spacing: 18)
         ]
 
         return ScrollView(showsIndicators: false) {
@@ -758,9 +819,23 @@ struct LCSpringBoardView: View {
                 }
             }
             .padding(.horizontal, isWideLayout ? 32 : 20)
-            .padding(.bottom, 32)
+            .padding(.bottom, 36)
             .frame(maxWidth: 700)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func libraryFolderCell(_ folderApps: [LCAppModel], index: Int, size: CGFloat) -> some View {
+        if index < folderApps.count {
+            styledAppIcon(folderApps[index], size: size)
+                .onTapGesture {
+                    handleAppTap(folderApps[index])
+                }
+        } else {
+            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .frame(width: size, height: size)
         }
     }
 
@@ -773,28 +848,33 @@ struct LCSpringBoardView: View {
                     expandedLibraryApps = folderApps
                 }
             } label: {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        if idx < topFour.count {
-                            styledAppIcon(topFour[idx], size: 54)
-                                .onTapGesture {
-                                    handleAppTap(topFour[idx])
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        GeometryReader { geo in
+                            let side = min(geo.size.width, geo.size.height)
+                            let pad: CGFloat = 14
+                            let gap: CGFloat = 10
+                            let cell = max(24, floor((side - pad * 2 - gap) / 2))
+                            VStack(spacing: gap) {
+                                HStack(spacing: gap) {
+                                    libraryFolderCell(topFour, index: 0, size: cell)
+                                    libraryFolderCell(topFour, index: 1, size: cell)
                                 }
-                        } else {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
-                                .frame(width: 54, height: 54)
+                                HStack(spacing: gap) {
+                                    libraryFolderCell(topFour, index: 2, size: cell)
+                                    libraryFolderCell(topFour, index: 3, size: cell)
+                                }
+                            }
+                            .frame(width: geo.size.width, height: geo.size.height)
                         }
                     }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity)
-                .aspectRatio(1, contentMode: .fit)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
-                }
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                    }
             }
             .buttonStyle(.plain)
 
@@ -826,54 +906,73 @@ struct LCSpringBoardView: View {
                     }
                 }
             } label: {
-                ZStack {
-                    if sharedModel.isHiddenAppUnlocked && !hiddenApps.isEmpty {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(0..<4, id: \.self) { idx in
-                                if idx < hiddenApps.count {
-                                    styledAppIcon(hiddenApps[idx], size: 54)
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        GeometryReader { geo in
+                            let side = min(geo.size.width, geo.size.height)
+                            let pad: CGFloat = 14
+                            let gap: CGFloat = 10
+                            let cell = max(24, floor((side - pad * 2 - gap) / 2))
+
+                            ZStack {
+                                if sharedModel.isHiddenAppUnlocked && !hiddenApps.isEmpty {
+                                    VStack(spacing: gap) {
+                                        HStack(spacing: gap) {
+                                            libraryFolderCell(hiddenApps, index: 0, size: cell)
+                                            libraryFolderCell(hiddenApps, index: 1, size: cell)
+                                        }
+                                        HStack(spacing: gap) {
+                                            libraryFolderCell(hiddenApps, index: 2, size: cell)
+                                            libraryFolderCell(hiddenApps, index: 3, size: cell)
+                                        }
+                                    }
                                 } else {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color.white.opacity(0.06))
-                                        .frame(width: 54, height: 54)
+                                    // Blurred placeholder icons + lock emblem (just like iOS 18 Hidden folder)
+                                    VStack(spacing: gap) {
+                                        HStack(spacing: gap) {
+                                            RoundedRectangle(cornerRadius: cell * 0.225, style: .continuous)
+                                                .fill(Color.white.opacity(0.16))
+                                                .frame(width: cell, height: cell)
+                                            RoundedRectangle(cornerRadius: cell * 0.225, style: .continuous)
+                                                .fill(Color.white.opacity(0.16))
+                                                .frame(width: cell, height: cell)
+                                        }
+                                        HStack(spacing: gap) {
+                                            RoundedRectangle(cornerRadius: cell * 0.225, style: .continuous)
+                                                .fill(Color.white.opacity(0.16))
+                                                .frame(width: cell, height: cell)
+                                            RoundedRectangle(cornerRadius: cell * 0.225, style: .continuous)
+                                                .fill(Color.white.opacity(0.16))
+                                                .frame(width: cell, height: cell)
+                                        }
+                                    }
+                                    .blur(radius: 6)
+
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "eye.slash.fill")
+                                            .font(.system(size: 28, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.92))
+                                        if !hiddenApps.isEmpty {
+                                            Text("\(hiddenApps.count)")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundColor(.white.opacity(0.88))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 2)
+                                                .background(Color.black.opacity(0.35), in: Capsule())
+                                        }
+                                    }
                                 }
                             }
-                        }
-                        .padding(14)
-                    } else {
-                        // Blurred placeholder icons + lock emblem (just like iOS 18 Hidden folder)
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(0..<4, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.16))
-                                    .frame(width: 54, height: 54)
-                            }
-                        }
-                        .padding(14)
-                        .blur(radius: 6)
-
-                        VStack(spacing: 6) {
-                            Image(systemName: "eye.slash.fill")
-                                .font(.system(size: 26, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.9))
-                            if !hiddenApps.isEmpty {
-                                Text("\(hiddenApps.count)")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.85))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.35), in: Capsule())
-                            }
+                            .frame(width: geo.size.width, height: geo.size.height)
                         }
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(1, contentMode: .fit)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
-                }
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                    }
             }
             .buttonStyle(.plain)
 
@@ -1148,57 +1247,62 @@ struct LCSpringBoardView: View {
     // MARK: - Bottom Area (Page Dots + Search Pill + Floating Glass Dock)
 
     private var bottomArea: some View {
-        VStack(spacing: 12) {
-            if showSearchBar && !isEditing {
-                Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        spotlightShow = true
+        VStack(spacing: isCompactLandscape ? 6 : 12) {
+            if !isCompactLandscape {
+                if showSearchBar && !isEditing {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            spotlightShow = true
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(lcUI("search"))
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.5)
+                        }
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(lcUI("search"))
-                            .font(.system(size: 12, weight: .medium))
+                    .buttonStyle(.plain)
+                } else if pageCount > 1 {
+                    HStack(spacing: 7) {
+                        ForEach(0..<pageCount, id: \.self) { index in
+                            Circle()
+                                .fill(index == page
+                                      ? (useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : Color.white)
+                                      : (useDarkLabels ? Color.black.opacity(0.25) : Color.white.opacity(0.35)))
+                                .frame(width: 6.5, height: 6.5)
+                                .onTapGesture {
+                                    withAnimation { page = index }
+                                }
+                        }
                     }
-                    .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                    .padding(.horizontal, 14)
                     .frame(height: 30)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.5)
-                    }
                 }
-                .buttonStyle(.plain)
-            } else if pageCount > 1 {
-                HStack(spacing: 7) {
-                    ForEach(0..<pageCount, id: \.self) { index in
-                        Circle()
-                            .fill(index == page
-                                  ? (useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : Color.white)
-                                  : (useDarkLabels ? Color.black.opacity(0.25) : Color.white.opacity(0.35)))
-                            .frame(width: 6.5, height: 6.5)
-                            .onTapGesture {
-                                withAnimation { page = index }
-                            }
-                    }
-                }
-                .frame(height: 30)
             }
 
             dockView
         }
         .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.top, isCompactLandscape ? 2 : 4)
+        .padding(.bottom, isCompactLandscape ? 6 : 12)
     }
 
     private var dockView: some View {
-        let dockIconSize: CGFloat = isWideLayout ? 64 : 60
-        let dockApps = Array(apps.prefix(3))
+        let dockIconSize: CGFloat = isCompactLandscape ? 46 : (isWideLayout ? 60 : 58)
+        let dockLimit = isLandscape ? 5 : 3
+        let dockApps = Array(apps.prefix(dockLimit))
+        let dockSpacing: CGFloat = isCompactLandscape ? 14 : 18
+        let dockCorner: CGFloat = isCompactLandscape ? 24 : 32
 
-        return HStack(spacing: 18) {
+        return HStack(spacing: dockSpacing) {
             ForEach(dockApps, id: \.self) { app in
                 Button {
                     handleAppTap(app)
@@ -1264,11 +1368,11 @@ struct LCSpringBoardView: View {
                 }
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .padding(.vertical, isCompactLandscape ? 8 : 12)
+        .padding(.horizontal, isCompactLandscape ? 14 : 16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: dockCorner, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
+            RoundedRectangle(cornerRadius: dockCorner, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
         }
         .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
@@ -1750,7 +1854,16 @@ struct LCSpringBoardView: View {
                 }
             }
             self.installProgressVisible = false
-            self.showToast("\(lcUI("installed")) \(finalNewApp.displayName() ?? "App")")
+            let appDisplayName = finalNewApp.displayName() ?? "App"
+            lcNotify(
+                title: appDisplayName,
+                body: "\(lcUI("installed")) \(appDisplayName)",
+                icon: finalNewApp.iconIsDarkIcon(false),
+                systemIcon: "checkmark.circle.fill",
+                accent: .green
+            ) {
+                self.handleAppTap(newModel)
+            }
         }
     }
 }

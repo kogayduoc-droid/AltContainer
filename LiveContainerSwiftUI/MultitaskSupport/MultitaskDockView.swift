@@ -635,9 +635,73 @@ class AppInfoProvider {
         DispatchQueue.main.async {
             if let app = self.apps.first(where: { $0.appUUID == uuid }),
                let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
-                vc.appSceneVC.terminate()
+                vc.closeWindow()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    if vc.view.superview != nil {
+                        vc.view.removeFromSuperview()
+                    }
+                    self.refreshActiveStates()
+                }
             }
             self.removeRunningApp(uuid)
+            self.refreshActiveStates()
+        }
+    }
+
+    func closeAllWindows() {
+        DispatchQueue.main.async {
+            let currentApps = self.apps
+            for app in currentApps {
+                if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
+                    vc.closeWindow()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        if vc.view.superview != nil {
+                            vc.view.removeFromSuperview()
+                        }
+                    }
+                }
+                self.removeRunningApp(app.appUUID)
+            }
+            self.refreshActiveStates()
+        }
+    }
+
+    func hasMaximizedVisibleWindow() -> Bool {
+        for app in self.apps {
+            if let view = app.view, !view.isHidden, view.alpha > 0.1,
+               let vc = view._viewDelegate() as? DecoratedAppSceneViewController,
+               vc.isMaximized {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Restores a maximized pop-up back to floating window (bringing back its headbar),
+    /// or minimizes the frontmost active pop-up if none is maximized.
+    func restoreOrMinimizeFrontWindow() {
+        DispatchQueue.main.async {
+            for app in self.apps.reversed() {
+                if let view = app.view, !view.isHidden, view.alpha > 0.1,
+                   let vc = view._viewDelegate() as? DecoratedAppSceneViewController,
+                   vc.isMaximized {
+                    vc.maximizeWindow()
+                    self.refreshActiveStates()
+                    return
+                }
+            }
+            for app in self.apps.reversed() {
+                if let view = app.view, !view.isHidden, view.alpha > 0.1,
+                   let vc = view._viewDelegate() as? DecoratedAppSceneViewController {
+                    view.layer.removeAllAnimations()
+                    vc.minimizeWindow()
+                    break
+                }
+            }
+            self.refreshActiveStates()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.refreshActiveStates()
+            }
         }
     }
 
@@ -818,14 +882,14 @@ public struct MultitaskDockSwiftView: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dockManager.apps.count)
     }
 
-    /// Fixed vertical pill bar on the right edge (large 48x180 invisible touch hitbox).
+    /// Fixed vertical pill bar on the right edge (compact 4.5x54 visual pill with large 48x180 invisible touch hitbox).
     /// Swipe left or tap to elongate into the full all-apps drawer.
     private var collapsedSideHandleBar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             Capsule()
-                .fill(Color.white.opacity(0.92))
-                .frame(width: 6, height: 96)
+                .fill(Color.white.opacity(0.88))
+                .frame(width: 4.5, height: 54)
                 .shadow(color: .black.opacity(0.45), radius: 3, x: -1, y: 0)
                 .padding(.trailing, 5)
         }
@@ -848,9 +912,10 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// Elongated horizontal frosted-glass drawer: scrollable list of ALL apps (active/minimized/stopped)
-    /// + fixed Close All Pop-ups button + side collapse handle pinned at the right end.
+    /// + Minimize/Restore button + Close All button + side collapse handle pinned at the right end.
     private var expandedHorizontalDrawerBar: some View {
-        HStack(spacing: 10) {
+        let isMaxVisible = dockManager.hasMaximizedVisibleWindow()
+        return HStack(spacing: 8) {
             // Scrollable list of ALL apps (both running and not running)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
@@ -868,28 +933,50 @@ public struct MultitaskDockSwiftView: View {
                 .fill(Color.white.opacity(0.22))
                 .frame(width: 1, height: 36)
 
-            // Fixed "Close / Minimize All Pop-ups" button pinned at the end
+            // Minimize / Restore from Fullscreen button
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                dockManager.minimizeAllWindows()
+                dockManager.restoreOrMinimizeFrontWindow()
                 dockManager.setDockCollapsed(true)
             } label: {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(red: 1.0, green: 59/255, blue: 48/255).opacity(0.88))
-                        .frame(width: 46, height: 46)
-                    Image(systemName: "rectangle.stack.badge.minus")
-                        .font(.system(size: 19, weight: .semibold))
+                        .fill(Color(red: 10/255, green: 132/255, blue: 1.0).opacity(0.88))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: isMaxVisible ? "arrow.down.right.and.arrow.up.left" : "minus.rectangle")
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(.white)
                 }
                 .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
             }
             .buttonStyle(.plain)
 
+            // Fixed "Close / Minimize All Pop-ups" button (1 tap = minimize all, 2 taps = close/delete all)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(red: 1.0, green: 59/255, blue: 48/255).opacity(0.88))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "xmark.rectangle.portrait")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                dockManager.closeAllWindows()
+                dockManager.setDockCollapsed(true)
+            }
+            .onTapGesture(count: 1) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                dockManager.minimizeAllWindows()
+                dockManager.setDockCollapsed(true)
+            }
+
             // Vertical collapse handle at the right edge (tap or swipe right to collapse)
             Capsule()
                 .fill(Color.white.opacity(0.45))
-                .frame(width: 5, height: 38)
+                .frame(width: 4.5, height: 34)
                 .padding(.horizontal, 3)
                 .contentShape(Rectangle())
                 .onTapGesture {

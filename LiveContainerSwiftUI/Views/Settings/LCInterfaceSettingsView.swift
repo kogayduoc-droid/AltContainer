@@ -20,6 +20,7 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18ShowSearchBar", store: LCUtils.appGroupUserDefault) private var ios18ShowSearchBar: Bool = true
     @AppStorage("LCiOS18OpenAsPopup", store: LCUtils.appGroupUserDefault) private var ios18OpenAsPopup: Bool = false
     @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) private var ios18AskContainerOnLaunch: Bool = true
+    @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var ios18WidgetScale: Double = 1.0
 
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var currentAppIcon: String? = UIApplication.shared.alternateIconName
@@ -39,25 +40,15 @@ struct LCInterfaceSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 10) {
+                HStack(spacing: 14) {
                     uiOptionCard(
                         title: lcUI("ui_ios18"),
                         subtitle: lcUI("ui_ios18_sub"),
-                        selected: uiStyle == "ios18"
+                        selected: uiStyle != "classic"
                     ) {
                         ios18PreviewMockup
                     } onSelect: {
                         selectMode("ios18")
-                    }
-
-                    uiOptionCard(
-                        title: lcUI("ui_game"),
-                        subtitle: lcUI("ui_game_sub"),
-                        selected: uiStyle == "game"
-                    ) {
-                        gamePreviewMockup
-                    } onSelect: {
-                        selectMode("game")
                     }
 
                     uiOptionCard(
@@ -71,7 +62,7 @@ struct LCInterfaceSettingsView: View {
                     }
                 }
                 .padding(.vertical, 10)
-                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             } header: {
                 Text(lcUI("ui_style"))
             } footer: {
@@ -101,18 +92,16 @@ struct LCInterfaceSettingsView: View {
 
             if uiStyle != "classic" {
                 Section(lcUI("appearance")) {
-                    if uiStyle == "ios18" {
-                        HStack {
-                            Text(lcUI("theme"))
-                            Spacer()
-                            Picker(lcUI("theme"), selection: $ios18Theme) {
-                                Text(lcUI("theme_light")).tag("light")
-                                Text(lcUI("theme_dark")).tag("dark")
-                                Text(lcUI("theme_auto")).tag("system")
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(maxWidth: 205)
+                    HStack {
+                        Text(lcUI("theme"))
+                        Spacer()
+                        Picker(lcUI("theme"), selection: $ios18Theme) {
+                            Text(lcUI("theme_light")).tag("light")
+                            Text(lcUI("theme_dark")).tag("dark")
+                            Text(lcUI("theme_auto")).tag("system")
                         }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 205)
                     }
 
                     HStack {
@@ -152,11 +141,19 @@ struct LCInterfaceSettingsView: View {
                     }
                 }
 
-                Section(uiStyle == "game" ? lcUI("game_hub") : lcUI("home_screen")) {
-                    if uiStyle == "ios18" {
-                        Toggle(lcUI("large_icons"), isOn: $ios18LargeIcons)
-                        Toggle(lcUI("dim_wallpaper"), isOn: $ios18DimWallpaper)
-                        Toggle(lcUI("show_search_pill"), isOn: $ios18ShowSearchBar)
+                Section(lcUI("home_screen")) {
+                    Toggle(lcUI("large_icons"), isOn: $ios18LargeIcons)
+                    Toggle(lcUI("dim_wallpaper"), isOn: $ios18DimWallpaper)
+                    Toggle(lcUI("show_search_pill"), isOn: $ios18ShowSearchBar)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(lcUI("widget_scale"))
+                            Spacer()
+                            Text("\(Int(round(ios18WidgetScale * 100)))%")
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $ios18WidgetScale, in: 0.75...1.35, step: 0.05)
                     }
                     if #available(iOS 16.1, *) {
                         Toggle(lcUI("open_as_popup"), isOn: $ios18OpenAsPopup)
@@ -168,10 +165,25 @@ struct LCInterfaceSettingsView: View {
                     LCWallpaperPickerRows()
                 }
             }
+
+            Section(lcUI("notifications_section")) {
+                Button {
+                    LCNotificationCenter.shared.triggerDemoSingle()
+                } label: {
+                    Label(lcUI("test_notification"), systemImage: "bell.badge.fill")
+                }
+
+                Button {
+                    LCNotificationCenter.shared.triggerDemoStack()
+                } label: {
+                    Label(lcUI("test_stacked_notifications"), systemImage: "bell.and.waves.left.and.right.fill")
+                }
+            }
         }
         .navigationTitle(lcUI("interface_home_screen"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            if uiStyle == "game" { uiStyle = "ios18" }
             currentAppIcon = UIApplication.shared.alternateIconName
         }
     }

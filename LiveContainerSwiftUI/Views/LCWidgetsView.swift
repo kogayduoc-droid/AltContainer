@@ -301,12 +301,17 @@ struct LCHomeWidgetView: View {
 
     @EnvironmentObject private var sharedModel: SharedModel
     @ObservedObject private var weather = LCWeatherService.shared
+    @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var widgetScale: Double = 1.0
+
+    private var clampedScale: CGFloat {
+        CGFloat(min(max(widgetScale, 0.75), 1.35))
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             widgetBody
                 .frame(maxWidth: .infinity)
-                .frame(height: 146)
+                .frame(height: 146 * clampedScale)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -511,32 +516,102 @@ struct LCHomeWidgetView: View {
         .background(color.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    // 4. Clock & Date Widget
+    // 4. Live Clock & Date Widget (Digital + Analog face in Medium)
     private var clockWidget: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
+        TimelineView(.periodic(from: .now, by: 1)) { context in
             let now = context.date
+            let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: now)
+            let hour = Double((comps.hour ?? 0) % 12) + Double(comps.minute ?? 0) / 60.0
+            let minute = Double(comps.minute ?? 0) + Double(comps.second ?? 0) / 60.0
+            let second = Double(comps.second ?? 0)
+            let timeStr = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+            let secStr = String(format: ":%02d", comps.second ?? 0)
+
             ZStack {
                 LinearGradient(
                     colors: [Color(red: 0.10, green: 0.11, blue: 0.16), Color(red: 0.04, green: 0.05, blue: 0.08)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(now.formatted(.dateTime.weekday(.wide)).uppercased())
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color(red: 1, green: 59/255, blue: 48/255))
-                        .lineLimit(1)
-                    Text(now.formatted(.dateTime.hour().minute()))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                    Spacer(minLength: 0)
-                    Text(now.formatted(.dateTime.day().month(.abbreviated).year()))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.white.opacity(0.72))
+
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(now.formatted(.dateTime.weekday(.wide)).uppercased())
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 1, green: 59/255, blue: 48/255))
+                            .lineLimit(1)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
+                            Text(timeStr)
+                                .font(.system(size: 32 * clampedScale, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .minimumScaleFactor(0.65)
+                                .lineLimit(1)
+                            Text(secStr)
+                                .font(.system(size: 15 * clampedScale, weight: .semibold, design: .rounded))
+                                .foregroundColor(.white.opacity(0.65))
+                                .monospacedDigit()
+                        }
+
+                        Spacer(minLength: 0)
+
+                        Text(now.formatted(.dateTime.day().month(.abbreviated).year()))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if item.size == .medium {
+                        analogClockFace(hour: hour, minute: minute, second: second)
+                            .frame(width: 92 * clampedScale, height: 92 * clampedScale)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
             }
+        }
+    }
+
+    private func analogClockFace(hour: Double, minute: Double, second: Double) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color.white.opacity(0.08))
+                .overlay {
+                    Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                }
+
+            ForEach(0..<12, id: \.self) { tick in
+                Capsule()
+                    .fill(Color.white.opacity(tick % 3 == 0 ? 0.85 : 0.35))
+                    .frame(width: tick % 3 == 0 ? 2 : 1, height: tick % 3 == 0 ? 7 : 4)
+                    .offset(y: -36 * clampedScale)
+                    .rotationEffect(.degrees(Double(tick) * 30))
+            }
+
+            // Hour hand
+            Capsule()
+                .fill(Color.white)
+                .frame(width: 3, height: 22 * clampedScale)
+                .offset(y: -11 * clampedScale)
+                .rotationEffect(.degrees(hour * 30))
+
+            // Minute hand
+            Capsule()
+                .fill(Color.white.opacity(0.92))
+                .frame(width: 2.2, height: 30 * clampedScale)
+                .offset(y: -15 * clampedScale)
+                .rotationEffect(.degrees(minute * 6))
+
+            // Second hand
+            Capsule()
+                .fill(Color(red: 1, green: 149/255, blue: 0))
+                .frame(width: 1.2, height: 34 * clampedScale)
+                .offset(y: -14 * clampedScale)
+                .rotationEffect(.degrees(second * 6))
+
+            Circle()
+                .fill(Color(red: 1, green: 149/255, blue: 0))
+                .frame(width: 5, height: 5)
         }
     }
 
@@ -604,56 +679,105 @@ struct LCHomeWidgetView: View {
 struct LCWidgetGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = LCWidgetStore.shared
+    @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var widgetScale: Double = 1.0
 
     var body: some View {
         NavigationView {
             List {
-                ForEach(LCWidgetKind.allCases) { kind in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 10) {
-                            Image(systemName: kind.symbol)
-                                .font(.system(size: 18, weight: .semibold))
+                // Widget display scale / ratio adjuster
+                Section(lcUI("widget_scale")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(lcUI("widget_scale"))
+                                .font(.system(size: 14, weight: .medium))
+                            Spacer()
+                            Text("\(Int(round(widgetScale * 100)))%")
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(.accentColor)
-                                .frame(width: 34, height: 34)
-                                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(kind.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                Text(kind.subtitle)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.secondary)
-                            }
+                                .monospacedDigit()
                         }
+                        Slider(value: $widgetScale, in: 0.75...1.35, step: 0.05)
+                    }
+                    .padding(.vertical, 4)
+                }
 
-                        HStack(spacing: 10) {
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                store.addWidget(kind: kind, size: .small)
-                                dismiss()
-                            } label: {
-                                Text("+ \(lcUI("widget_size_small")) (2×2)")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // Currently active widgets on Home Screen
+                if !store.widgets.isEmpty {
+                    Section(lcUI("widget_active_list")) {
+                        ForEach(store.widgets) { w in
+                            HStack(spacing: 10) {
+                                Image(systemName: w.kind.symbol)
+                                    .foregroundColor(.accentColor)
+                                    .frame(width: 26)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(w.kind.title)
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(w.size == .medium ? "\(lcUI("widget_size_medium")) (4×2)" : "\(lcUI("widget_size_small")) (2×2)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    withAnimation { store.removeWidget(id: w.id) }
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundColor(.red)
+                                        .font(.system(size: 18))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                store.addWidget(kind: kind, size: .medium)
-                                dismiss()
-                            } label: {
-                                Text("+ \(lcUI("widget_size_medium")) (4×2)")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.vertical, 6)
+                }
+
+                Section(lcUI("add_widget")) {
+                    ForEach(LCWidgetKind.allCases) { kind in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 10) {
+                                Image(systemName: kind.symbol)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.accentColor)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(kind.title)
+                                        .font(.system(size: 15, weight: .semibold))
+                                    Text(kind.subtitle)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    store.addWidget(kind: kind, size: .small)
+                                    dismiss()
+                                } label: {
+                                    Text("+ \(lcUI("widget_size_small")) (2×2)")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    store.addWidget(kind: kind, size: .medium)
+                                    dismiss()
+                                } label: {
+                                    Text("+ \(lcUI("widget_size_medium")) (4×2)")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
                 }
             }
             .navigationTitle(lcUI("widgets_gallery"))
