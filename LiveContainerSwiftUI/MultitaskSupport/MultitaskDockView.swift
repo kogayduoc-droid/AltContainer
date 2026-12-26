@@ -146,13 +146,13 @@ class AppInfoProvider {
         static let minAdaptiveDockWidth: CGFloat = 50.0
         static let minAdaptiveIconSize: CGFloat = 10.0
         static let maxIconSize: CGFloat = 100.0
-        static let minCollapsedHeight: CGFloat = 34.0
-        static let collapsedBarWidth: CGFloat = 156.0
-        static let expandedBarHeight: CGFloat = 82.0
+        static let minCollapsedHeight: CGFloat = 116.0
+        static let collapsedBarWidth: CGFloat = 24.0
+        static let expandedBarHeight: CGFloat = 78.0
         static let expandedHorizontalMargin: CGFloat = 14.0
         static let minCollapsedButtonSize: CGFloat = 44.0
         static let maxCollapsedButtonSize: CGFloat = 80.0
-        static let initialDockShowHeight: CGFloat = 34.0
+        static let initialDockShowHeight: CGFloat = 116.0
 
         // MARK: - Margins & Padding
         static let adaptiveWidthVerticalMargin: CGFloat = 20.0
@@ -189,7 +189,7 @@ class AppInfoProvider {
         if isCollapsed {
             return Constants.collapsedBarWidth
         } else {
-            return min(screenWidth - Constants.expandedHorizontalMargin * 2, 520)
+            return min(screenWidth - Constants.expandedHorizontalMargin * 2, 540)
         }
     }
 
@@ -258,7 +258,7 @@ class AppInfoProvider {
                 .environmentObject(self))
             
             self.hostingController = UIHostingController(rootView: dockView)
-            self.hostingController?.view.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin]
+            self.hostingController?.view.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin]
             self.hostingController?.view.backgroundColor = .clear
         }
     }
@@ -274,27 +274,28 @@ class AppInfoProvider {
         }
     }
 
-    private func calculateBottomBarFrame() -> CGRect {
+    private func calculateSideBarFrame() -> CGRect {
         let screenBounds = keyWindow?.bounds ?? UIScreen.main.bounds
-        let safeBottom = self.safeAreaInsets.bottom
+        let safeRight = self.safeAreaInsets.right
         if isCollapsed {
             let w = Constants.collapsedBarWidth
             let h = Constants.minCollapsedHeight
-            let x = (screenBounds.width - w) / 2
-            let y = screenBounds.height - max(safeBottom * 0.5, 4) - h
+            let x = screenBounds.width - max(safeRight, 2) - w
+            let y = (screenBounds.height - h) / 2
             return CGRect(x: x, y: y, width: w, height: h)
         } else {
-            let w = min(screenBounds.width - Constants.expandedHorizontalMargin * 2, 520)
+            let margin = max(Constants.expandedHorizontalMargin, safeRight + 6)
+            let w = min(screenBounds.width - margin * 2, 540)
             let h = Constants.expandedBarHeight
-            let x = (screenBounds.width - w) / 2
-            let y = screenBounds.height - max(safeBottom, 12) - h - 6
+            let x = screenBounds.width - margin - w
+            let y = (screenBounds.height - h) / 2
             return CGRect(x: x, y: y, width: w, height: h)
         }
     }
 
     private func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController else { return }
-        let newFrame = calculateBottomBarFrame()
+        let newFrame = calculateSideBarFrame()
         applyNewFrame(newFrame, for: hostingController, animated: animated)
         if let keyWindow = self.keyWindow {
             keyWindow.bringSubviewToFront(hostingController.view)
@@ -334,7 +335,10 @@ class AppInfoProvider {
             self.refreshActiveStates()
             
             if self.apps.isEmpty {
-                self.hideDock()
+                self.isCollapsed = true
+                if self.isVisible {
+                    self.updateDockFrame()
+                }
             } else if self.isVisible {
                 self.updateDockFrame()
             }
@@ -364,12 +368,12 @@ class AppInfoProvider {
                 keyWindow.addSubview(hostingController.view)
             }
             
-            hostingController.view.frame = self.calculateBottomBarFrame()
+            hostingController.view.frame = self.calculateSideBarFrame()
             keyWindow.bringSubviewToFront(hostingController.view)
             self.refreshActiveStates()
             
             hostingController.view.alpha = 0
-            hostingController.view.transform = CGAffineTransform(translationX: 0, y: 18)
+            hostingController.view.transform = CGAffineTransform(translationX: 16, y: 0)
             
             UIView.animate(
                 withDuration: Constants.standardAnimationDuration,
@@ -689,22 +693,99 @@ class AppInfoProvider {
     }
 }
 
-// MARK: - SwiftUI Bottom Home-Bar Drawer View
+// MARK: - SwiftUI Side-Edge Elongating Drawer View
 @available(iOS 16.0, *)
 public struct MultitaskDockSwiftView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
-    @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) private var accentKey: String = "cobalt"
+    @ObservedObject private var sharedModel = DataManager.shared.model
+    @ObservedObject private var sortManager = LCAppSortManager.shared
 
-    private var activeDotColor: Color {
-        Color(red: 48/255, green: 209/255, blue: 88/255)
+    enum AppRunState {
+        case active      // Open & visible on screen -> green dot
+        case minimized   // Running in background/minimized -> amber dot
+        case stopped     // Installed, not running yet -> no dot (tap to launch in multitask)
+    }
+
+    struct DrawerEntry: Identifiable {
+        let id: String
+        let displayName: String
+        let appInfo: LCAppInfo?
+        let runningDockApp: DockAppModel?
+        let appModel: LCAppModel?
+        let state: AppRunState
+    }
+
+    private var drawerEntries: [DrawerEntry] {
+        var result: [DrawerEntry] = []
+        var matchedDockUUIDs = Set<String>()
+
+        let installedApps = sortManager.sortedApps.isEmpty ? sharedModel.apps : sortManager.sortedApps
+
+        for model in installedApps {
+            let modelName = model.appInfo.displayName() ?? model.displayName
+            let running = dockManager.apps.first { dockApp in
+                if let dockPath = dockApp.appInfo?.relativeBundlePath,
+                   let modelPath = model.appInfo.relativeBundlePath,
+                   dockPath == modelPath {
+                    return true
+                }
+                if model.uiContainers.contains(where: { $0.folderName == dockApp.appUUID }) {
+                    return true
+                }
+                return dockApp.appName == modelName
+            }
+
+            let state: AppRunState
+            if let running {
+                matchedDockUUIDs.insert(running.appUUID)
+                state = dockManager.isAppActive(running) ? .active : .minimized
+            } else {
+                state = .stopped
+            }
+
+            let entryId = model.appInfo.relativeBundlePath ?? model.bundleIdentifier
+            result.append(DrawerEntry(
+                id: "app-\(entryId)",
+                displayName: modelName,
+                appInfo: model.appInfo,
+                runningDockApp: running,
+                appModel: model,
+                state: state
+            ))
+        }
+
+        // Include any running Multitask app not present in installedApps (e.g. hidden app)
+        for dockApp in dockManager.apps where !matchedDockUUIDs.contains(dockApp.appUUID) {
+            let state: AppRunState = dockManager.isAppActive(dockApp) ? .active : .minimized
+            result.append(DrawerEntry(
+                id: "dock-\(dockApp.appUUID)",
+                displayName: dockApp.appName,
+                appInfo: dockApp.appInfo,
+                runningDockApp: dockApp,
+                appModel: nil,
+                state: state
+            ))
+        }
+
+        // Sort: active first, then minimized/running, then stopped
+        return result.sorted { a, b in
+            let rank: (AppRunState) -> Int = {
+                switch $0 {
+                case .active: return 0
+                case .minimized: return 1
+                case .stopped: return 2
+                }
+            }
+            return rank(a.state) < rank(b.state)
+        }
     }
 
     public var body: some View {
         ZStack {
             if dockManager.isCollapsed {
-                collapsedHomeIndicatorBar
+                collapsedSideHandleBar
             } else {
-                expandedDrawerBar
+                expandedHorizontalDrawerBar
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -713,18 +794,16 @@ public struct MultitaskDockSwiftView: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dockManager.apps.count)
     }
 
-    /// Fixed bottom pill bar styled like the iOS Home Indicator.
-    /// Swipe up or tap to expand the running apps drawer.
-    private var collapsedHomeIndicatorBar: some View {
-        VStack(spacing: 4) {
+    /// Fixed vertical pill bar on the right edge (iOS-style side navigation handle).
+    /// Swipe left or tap to elongate into the full all-apps drawer.
+    private var collapsedSideHandleBar: some View {
+        HStack(spacing: 0) {
             Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                Capsule()
-                    .fill(Color.white.opacity(0.92))
-                    .frame(width: 120, height: 5)
-                    .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
-            }
-            .padding(.bottom, 6)
+            Capsule()
+                .fill(Color.white.opacity(0.92))
+                .frame(width: 5, height: 84)
+                .shadow(color: .black.opacity(0.45), radius: 3, x: -1, y: 0)
+                .padding(.trailing, 5)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -735,7 +814,7 @@ public struct MultitaskDockSwiftView: View {
         .gesture(
             DragGesture(minimumDistance: 8)
                 .onEnded { value in
-                    if value.translation.height < -10 {
+                    if value.translation.width < -10 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(false)
                     }
@@ -743,62 +822,57 @@ public struct MultitaskDockSwiftView: View {
         )
     }
 
-    /// Expanded horizontal bar: scrollable running apps on the left + fixed Close All Pop-ups button pinned on the right.
-    private var expandedDrawerBar: some View {
-        VStack(spacing: 5) {
-            // Subtle top grabber handle (tap or swipe down to collapse)
+    /// Elongated horizontal frosted-glass drawer: scrollable list of ALL apps (active/minimized/stopped)
+    /// + fixed Close All Pop-ups button + side collapse handle pinned at the right end.
+    private var expandedHorizontalDrawerBar: some View {
+        HStack(spacing: 10) {
+            // Scrollable list of ALL apps (both running and not running)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(drawerEntries) { entry in
+                        DrawerAppItemView(entry: entry)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+            }
+            .id(dockManager.activeStateVersion)
+
+            // Fixed divider separating scrollable apps from pinned trailing controls
+            Rectangle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: 1, height: 36)
+
+            // Fixed "Close / Minimize All Pop-ups" button pinned at the end
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                dockManager.minimizeAllWindows()
+                dockManager.setDockCollapsed(true)
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(red: 1.0, green: 59/255, blue: 48/255).opacity(0.88))
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "rectangle.stack.badge.minus")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+            }
+            .buttonStyle(.plain)
+
+            // Vertical collapse handle at the right edge (tap or swipe right to collapse)
             Capsule()
                 .fill(Color.white.opacity(0.45))
-                .frame(width: 36, height: 4)
-                .padding(.top, 6)
+                .frame(width: 4, height: 34)
+                .padding(.trailing, 2)
                 .onTapGesture {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     dockManager.setDockCollapsed(true)
                 }
-
-            HStack(spacing: 10) {
-                // Scrollable running app icons (automatically scrolls when list is long)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(dockManager.apps) { app in
-                            AppIconView(
-                                app: app,
-                                isActive: dockManager.isAppActive(app),
-                                activeDotColor: activeDotColor
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
-                }
-                .id(dockManager.activeStateVersion)
-
-                // Divider separating scrollable apps from fixed trailing Close All button
-                Rectangle()
-                    .fill(Color.white.opacity(0.22))
-                    .frame(width: 1, height: 34)
-
-                // Fixed "Close / Minimize All Pop-ups" button pinned at the end
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    dockManager.minimizeAllWindows()
-                    dockManager.setDockCollapsed(true)
-                } label: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color(red: 1.0, green: 59/255, blue: 48/255).opacity(0.85))
-                            .frame(width: 46, height: 46)
-                        Image(systemName: "rectangle.stack.badge.minus")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundColor(.white)
-                    }
-                    .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier { content in
             if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
@@ -814,9 +888,9 @@ public struct MultitaskDockSwiftView: View {
         }
         .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
         .gesture(
-            DragGesture(minimumDistance: 10)
+            DragGesture(minimumDistance: 12)
                 .onEnded { value in
-                    if value.translation.height > 14 {
+                    if value.translation.width > 18 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(true)
                     }
@@ -825,6 +899,84 @@ public struct MultitaskDockSwiftView: View {
     }
     
     public init() {}
+}
+
+@available(iOS 16.0, *)
+struct DrawerAppItemView: View {
+    let entry: MultitaskDockSwiftView.DrawerEntry
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @AppStorage("LCiOS18IconStyle", store: LCUtils.appGroupUserDefault) private var iconStyle: String = "light"
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+
+    private let iconSize: CGFloat = 46
+
+    private var dotColor: Color? {
+        switch entry.state {
+        case .active: return Color(red: 48/255, green: 209/255, blue: 88/255)   // Vibrant green
+        case .minimized: return Color(red: 255/255, green: 159/255, blue: 10/255) // Amber
+        case .stopped: return nil
+        }
+    }
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if let running = entry.runningDockApp {
+                let _ = dockManager.bringMultitaskViewToFront(uuid: running.appUUID, from: nil)
+                dockManager.refreshActiveStates()
+                dockManager.setDockCollapsed(true)
+            } else if let model = entry.appModel {
+                dockManager.setDockCollapsed(true)
+                Task {
+                    do {
+                        try await model.runApp(multitask: true)
+                    } catch {
+                        lcShowError(error.localizedDescription)
+                    }
+                }
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                iconImage
+                    .frame(width: iconSize, height: iconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous))
+                    .opacity(entry.state == .stopped ? 0.85 : 1.0)
+                    .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 11, height: 11)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.black.opacity(0.65), lineWidth: 1.5)
+                        }
+                        .shadow(color: dotColor.opacity(0.75), radius: 3)
+                        .offset(x: 3, y: -3)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var iconImage: some View {
+        let useDark = (iconStyle == "dark") || darkModeIcon
+        if let uiImg = entry.appInfo?.iconIsDarkIcon(useDark) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .scaledToFill()
+                .scaleEffect(1.08)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous)
+                    .fill(Color.gray.opacity(0.35))
+                Text(String(entry.displayName.prefix(2)).uppercased())
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+            }
+        }
+    }
 }
 
 // MARK: - Icon Cache Manager

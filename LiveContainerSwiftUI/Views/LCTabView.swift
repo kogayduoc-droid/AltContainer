@@ -111,6 +111,11 @@ struct LCTabView: View {
             checkAndSaveBundleId()
             checkGetTaskAllow()
             checkPrivateContainerBookmark()
+            if #available(iOS 16.0, *) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    MultitaskDockManager.shared.showDock()
+                }
+            }
         }
         .onReceive(pub) { out in
             if let scene1 = sceneDelegate.window?.windowScene, let scene2 = out.object as? UIWindowScene, scene1 == scene2 {
