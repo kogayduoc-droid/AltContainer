@@ -1,7 +1,8 @@
 set -eux
 
 # copy lc
-curl -fsSL -o dylibify https://github.com/LiveContainer/dylibify/releases/download/1.0/dylibify
+curl -fsSL -o dylibify_main.m https://raw.githubusercontent.com/LiveContainer/dylibify/main/main.m
+clang dylibify_main.m -framework Foundation -fobjc-arc -o dylibify
 chmod +x dylibify
 
 ARCH="$(uname -m)"
