@@ -120,6 +120,7 @@ struct LCSpringBoardView: View {
         case customize
         case sources
         case tweaks
+        case widgetGallery
         case appSettings(LCAppModel)
 
         var id: String {
@@ -128,6 +129,7 @@ struct LCSpringBoardView: View {
             case .customize: return "customize"
             case .sources: return "sources"
             case .tweaks: return "tweaks"
+            case .widgetGallery: return "widgetGallery"
             case .appSettings(let app): return "app-\(app.appInfo.relativeBundlePath ?? app.displayName)"
             }
         }
@@ -136,6 +138,7 @@ struct LCSpringBoardView: View {
     @EnvironmentObject private var sharedModel: SharedModel
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var sortManager = LCAppSortManager.shared
+    @ObservedObject private var widgetStore = LCWidgetStore.shared
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -158,6 +161,14 @@ struct LCSpringBoardView: View {
     @State private var spotlightShow = false
     @State private var searchText = ""
     @State private var activeSheet: ActiveSheet?
+
+    // Drag-to-reorder custom order
+    @State private var customOrderIds: [String] = (LCUtils.appGroupUserDefault.stringArray(forKey: "LCiOS18CustomAppOrder") ?? [])
+    @State private var draggingAppId: String?
+
+    // App Library expanded category folder
+    @State private var expandedLibraryTitle: String?
+    @State private var expandedLibraryApps: [LCAppModel] = []
 
     // Container picker on launch
     @State private var containerPickerApp: LCAppModel?
@@ -223,24 +234,54 @@ struct LCSpringBoardView: View {
         }
     }
 
-    private var apps: [LCAppModel] { sortManager.sortedApps }
-    private var hiddenApps: [LCAppModel] { sortManager.sortedHiddenApps }
-
-    private var itemsPerPage: Int {
-        if isWideLayout {
-            return largeIcons ? 20 : 24
-        } else {
-            return largeIcons ? 15 : 20
-        }
+    private func appKey(_ model: LCAppModel) -> String {
+        model.appInfo.relativeBundlePath ?? model.bundleIdentifier
     }
 
-    /// Paged user apps, plus a trailing hidden-apps vault page.
-    private var appPages: [[LCAppModel]] {
-        let perPage = max(itemsPerPage - 3, 12)
-        let chunks = stride(from: 0, to: apps.count, by: perPage).map {
-            Array(apps[$0..<min($0 + perPage, apps.count)])
+    private var apps: [LCAppModel] {
+        let base = sortManager.sortedApps
+        guard !customOrderIds.isEmpty else { return base }
+        let orderMap = Dictionary(uniqueKeysWithValues: customOrderIds.enumerated().map { ($1, $0) })
+        return base.sorted { a, b in
+            let ia = orderMap[appKey(a)] ?? Int.max
+            let ib = orderMap[appKey(b)] ?? Int.max
+            if ia != ib { return ia < ib }
+            return false
         }
-        return chunks.isEmpty ? [[]] : chunks
+    }
+    private var hiddenApps: [LCAppModel] { sortManager.sortedHiddenApps }
+
+    private var widgetRowCount: Int {
+        guard !widgetStore.widgets.isEmpty else { return 0 }
+        // Show up to 1 row of widgets on page 0 (either 2 small widgets or 1 medium widget)
+        return 1
+    }
+
+    private var firstPageCapacity: Int {
+        let baseCols = columnCount
+        let rowsOnPage0 = largeIcons ? (widgetRowCount > 0 ? 2 : 4) : (widgetRowCount > 0 ? 3 : 5)
+        return max(baseCols * rowsOnPage0 - 3, baseCols)
+    }
+
+    private var regularPageCapacity: Int {
+        let rows = largeIcons ? 4 : 5
+        return max(columnCount * rows - 3, columnCount * 2)
+    }
+
+    /// Paged user apps (no vertical scrolling), plus a trailing iPhone-style App Library page.
+    private var appPages: [[LCAppModel]] {
+        let all = apps
+        if all.isEmpty { return [[]] }
+        var pages: [[LCAppModel]] = []
+        let firstEnd = min(firstPageCapacity, all.count)
+        pages.append(Array(all[0..<firstEnd]))
+        var idx = firstEnd
+        while idx < all.count {
+            let nextEnd = min(idx + regularPageCapacity, all.count)
+            pages.append(Array(all[idx..<nextEnd]))
+            idx = nextEnd
+        }
+        return pages
     }
 
     private var pageCount: Int { appPages.count + 1 }
@@ -265,9 +306,13 @@ struct LCSpringBoardView: View {
                     ForEach(0..<pageCount, id: \.self) { index in
                         Group {
                             if index < appPages.count {
-                                homeGridPage(appPages[index], isLastAppPage: index == appPages.count - 1)
+                                homeGridPage(
+                                    appPages[index],
+                                    pageIndex: index,
+                                    isLastAppPage: index == appPages.count - 1
+                                )
                             } else {
-                                hiddenPage
+                                appLibraryPage
                             }
                         }
                         .tag(index)
@@ -275,7 +320,15 @@ struct LCSpringBoardView: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
 
-                bottomArea
+                if page < appPages.count {
+                    bottomArea
+                }
+            }
+
+            if let folderTitle = expandedLibraryTitle {
+                expandedLibraryOverlay(title: folderTitle, folderApps: expandedLibraryApps)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    .zIndex(45)
             }
 
             if spotlightShow {
@@ -314,7 +367,7 @@ struct LCSpringBoardView: View {
             if let app = containerPickerApp {
                 ForEach(app.uiContainers, id: \.folderName) { container in
                     let isDefault = container.folderName == app.uiDefaultDataFolder
-                    Button(isDefault ? "\(container.name) (Default)" : container.name) {
+                    Button(isDefault ? "\(container.name) (\(lcUI("default_tag")))" : container.name) {
                         app.uiSelectedContainer = container
                         app.appInfo.dataUUID = container.folderName
                         app.uiDefaultDataFolder = container.folderName
@@ -324,7 +377,7 @@ struct LCSpringBoardView: View {
                 Button("lc.common.cancel".loc, role: .cancel) {}
             }
         } message: {
-            Text("Choose a data container to launch.")
+            Text(lcUI("choose_container_msg"))
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa], multiple: false, callback: { fileUrls in
             if let first = fileUrls.first {
@@ -439,17 +492,33 @@ struct LCSpringBoardView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: - Top Bar (Edit Mode & Install Progress)
+    // MARK: - Top Bar (iPhone Edit Mode: + Widget & Done, plus Install Progress)
 
     @ViewBuilder
     private var topBar: some View {
         if isEditing || installProgressVisible {
             HStack(spacing: 12) {
                 if isEditing {
-                    Text("Editing Home Screen")
-                        .font(.system(size: 13, weight: .semibold))
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        activeSheet = .widgetGallery
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 13, weight: .bold))
+                            Text(lcUI("add_widget"))
+                                .font(.system(size: 13, weight: .semibold))
+                        }
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                        .shadow(color: useDarkLabels ? .clear : .black.opacity(0.35), radius: 2, y: 1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
+                        }
+                    }
+                    .buttonStyle(.plain)
 
                     Spacer()
 
@@ -458,7 +527,7 @@ struct LCSpringBoardView: View {
                             isEditing = false
                         }
                     } label: {
-                        Text("Done")
+                        Text(lcUI("done"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                             .padding(.horizontal, 16)
@@ -474,7 +543,7 @@ struct LCSpringBoardView: View {
                     HStack(spacing: 10) {
                         ProgressView()
                             .scaleEffect(0.85)
-                        Text("Installing IPA… \(Int(installProgressPercentage * 100))%")
+                        Text("\(lcUI("installing_ipa")) \(Int(installProgressPercentage * 100))%")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.primary)
                     }
@@ -494,18 +563,40 @@ struct LCSpringBoardView: View {
         }
     }
 
-    // MARK: - Home Grid Page
+    // MARK: - Home Grid Page (Fixed iPhone-style Paged Layout, No Vertical Scroll)
 
-    private func homeGridPage(_ chunk: [LCAppModel], isLastAppPage: Bool) -> some View {
-        ScrollView(showsIndicators: false) {
-            LazyVGrid(columns: iconColumns, spacing: isWideLayout ? 30 : 22) {
+    private func homeGridPage(_ chunk: [LCAppModel], pageIndex: Int, isLastAppPage: Bool) -> some View {
+        VStack(spacing: 16) {
+            if pageIndex == 0 && !widgetStore.widgets.isEmpty {
+                widgetSection
+                    .padding(.horizontal, isWideLayout ? 32 : 18)
+                    .padding(.top, 12)
+            }
+
+            LazyVGrid(columns: iconColumns, spacing: isWideLayout ? 26 : 18) {
                 ForEach(Array(chunk.enumerated()), id: \.element) { idx, app in
+                    let key = appKey(app)
                     appTile(app, index: idx)
+                        .onDrag {
+                            draggingAppId = key
+                            return NSItemProvider(object: key as NSString)
+                        }
+                        .onDrop(of: [.text], delegate: LCAppReorderDropDelegate(
+                            targetId: key,
+                            draggingId: $draggingAppId,
+                            allKeys: apps.map { appKey($0) },
+                            onReorder: { newOrder in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    customOrderIds = newOrder
+                                }
+                                LCUtils.appGroupUserDefault.set(newOrder, forKey: "LCiOS18CustomAppOrder")
+                            }
+                        ))
                 }
 
                 if isLastAppPage && sharedModel.multiLCStatus != 2 {
                     systemTile(
-                        title: "Add IPA",
+                        title: lcUI("add_ipa"),
                         symbol: "plus",
                         colors: [Color(red: 56/255, green: 189/255, blue: 248/255), Color(red: 0/255, green: 122/255, blue: 255/255)],
                         index: chunk.count
@@ -544,12 +635,13 @@ struct LCSpringBoardView: View {
                     }
                 }
             }
-            .padding(.horizontal, isWideLayout ? 32 : 20)
-            .padding(.top, 18)
-            .padding(.bottom, 16)
-            .frame(maxWidth: 900)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, isWideLayout ? 32 : 18)
+            .padding(.top, (pageIndex == 0 && !widgetStore.widgets.isEmpty) ? 2 : 16)
+
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: 900)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.5) {
             if !isEditing {
@@ -568,78 +660,327 @@ struct LCSpringBoardView: View {
         }
     }
 
-    // MARK: - Hidden Apps Page
-
-    private var hiddenPage: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 16) {
-                if sharedModel.isHiddenAppUnlocked {
-                    if hiddenApps.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "eye.slash")
-                                .font(.system(size: 38, weight: .light))
-                            Text("No Hidden Apps")
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.75) : .white.opacity(0.85))
-                        .padding(.top, 120)
-                    } else {
-                        LazyVGrid(columns: iconColumns, spacing: isWideLayout ? 30 : 22) {
-                            ForEach(Array(hiddenApps.enumerated()), id: \.element) { idx, app in
-                                appTile(app, index: idx)
-                            }
-                        }
-                        .padding(.horizontal, isWideLayout ? 32 : 20)
-                        .padding(.top, 18)
-                    }
-                } else {
-                    VStack(spacing: 14) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 36, weight: .medium))
-                        Text("Hidden Apps")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text("Authenticate to view hidden apps")
-                            .font(.system(size: 13))
-                            .opacity(0.75)
-                        Button {
-                            Task { await unlockHidden() }
-                        } label: {
-                            Text("Unlock")
-                                .font(.system(size: 15, weight: .semibold))
-                                .padding(.horizontal, 26)
-                                .padding(.vertical, 10)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.5)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                    .padding(28)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
-                    }
-                    .padding(.top, 110)
+    /// Displays the top row of widgets on Page 0 (either 1 medium widget or 2 small widgets side-by-side).
+    @ViewBuilder
+    private var widgetSection: some View {
+        let items = widgetStore.widgets
+        if let first = items.first, first.size == .medium {
+            let angle: Double = isEditing ? (jigglePhase ? 0.9 : -0.9) : 0
+            LCHomeWidgetView(item: first, isEditing: isEditing, jiggleAngle: angle) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                    widgetStore.removeWidget(id: first.id)
                 }
             }
-            .frame(maxWidth: 900)
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, 16)
+        } else {
+            let pair = Array(items.prefix(2))
+            HStack(spacing: 14) {
+                ForEach(Array(pair.enumerated()), id: \.element.id) { idx, w in
+                    let angle: Double = isEditing ? (idx.isMultiple(of: 2) ? (jigglePhase ? 1.1 : -1.1) : (jigglePhase ? -1.1 : 1.1)) : 0
+                    LCHomeWidgetView(item: w, isEditing: isEditing, jiggleAngle: angle) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            widgetStore.removeWidget(id: w.id)
+                        }
+                    }
+                }
+                if pair.count == 1 {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 146)
+                }
+            }
         }
     }
 
-    // MARK: - App & System Tiles
+    // MARK: - iPhone-Style App Library Page (with Blurred Hidden Apps Folder)
+
+    private struct LibraryCategory: Identifiable {
+        let id: String
+        let title: String
+        let apps: [LCAppModel]
+    }
+
+    private var libraryCategories: [LibraryCategory] {
+        var list: [LibraryCategory] = []
+        let recent = Array(apps.sorted { ($0.appInfo.installationDate ?? .distantPast) > ($1.appInfo.installationDate ?? .distantPast) }.prefix(8))
+        if !recent.isEmpty {
+            list.append(LibraryCategory(id: "recent", title: lcUI("cat_recently_added"), apps: recent))
+        }
+        let gamesJit = apps.filter { $0.uiIsJITNeeded || $0.uiIs32bit }
+        if !gamesJit.isEmpty {
+            list.append(LibraryCategory(id: "jit", title: lcUI("cat_games_jit"), apps: gamesJit))
+        }
+        let shared = apps.filter { $0.appInfo.isShared }
+        if !shared.isEmpty {
+            list.append(LibraryCategory(id: "shared", title: lcUI("cat_shared"), apps: shared))
+        }
+        list.append(LibraryCategory(id: "all", title: lcUI("cat_all_apps"), apps: apps))
+        return list
+    }
+
+    private var appLibraryPage: some View {
+        let folderColumns = [
+            GridItem(.flexible(), spacing: 16),
+            GridItem(.flexible(), spacing: 16)
+        ]
+
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                // App Library Search Bar
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        spotlightShow = true
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(lcUI("app_library_search"))
+                            .font(.system(size: 16, weight: .medium))
+                    }
+                    .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.75) : .white.opacity(0.82))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 12)
+
+                // Category Folders + Hidden Folder (just like iPhone App Library)
+                LazyVGrid(columns: folderColumns, spacing: 20) {
+                    ForEach(libraryCategories) { category in
+                        libraryFolderCard(title: category.title, folderApps: category.apps)
+                    }
+
+                    // Dedicated Hidden Folder inside App Library
+                    hiddenLibraryFolderCard
+                }
+            }
+            .padding(.horizontal, isWideLayout ? 32 : 20)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 700)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func libraryFolderCard(title: String, folderApps: [LCAppModel]) -> some View {
+        let topFour = Array(folderApps.prefix(4))
+        return VStack(spacing: 8) {
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                    expandedLibraryTitle = title
+                    expandedLibraryApps = folderApps
+                }
+            } label: {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        if idx < topFour.count {
+                            styledAppIcon(topFour[idx], size: 54)
+                                .onTapGesture {
+                                    handleAppTap(topFour[idx])
+                                }
+                        } else {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.white.opacity(0.06))
+                                .frame(width: 54, height: 54)
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity)
+                .aspectRatio(1, contentMode: .fit)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+                .lineLimit(1)
+                .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 2, y: 1)
+        }
+    }
+
+    private var hiddenLibraryFolderCard: some View {
+        VStack(spacing: 8) {
+            Button {
+                if sharedModel.isHiddenAppUnlocked {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                        expandedLibraryTitle = lcUI("hidden_folder")
+                        expandedLibraryApps = hiddenApps
+                    }
+                } else {
+                    Task {
+                        await unlockHidden()
+                        if sharedModel.isHiddenAppUnlocked {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                expandedLibraryTitle = lcUI("hidden_folder")
+                                expandedLibraryApps = hiddenApps
+                            }
+                        }
+                    }
+                }
+            } label: {
+                ZStack {
+                    if sharedModel.isHiddenAppUnlocked && !hiddenApps.isEmpty {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(0..<4, id: \.self) { idx in
+                                if idx < hiddenApps.count {
+                                    styledAppIcon(hiddenApps[idx], size: 54)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.white.opacity(0.06))
+                                        .frame(width: 54, height: 54)
+                                }
+                            }
+                        }
+                        .padding(14)
+                    } else {
+                        // Blurred placeholder icons + lock emblem (just like iOS 18 Hidden folder)
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.white.opacity(0.16))
+                                    .frame(width: 54, height: 54)
+                            }
+                        }
+                        .padding(14)
+                        .blur(radius: 6)
+
+                        VStack(spacing: 6) {
+                            Image(systemName: "eye.slash.fill")
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.9))
+                            if !hiddenApps.isEmpty {
+                                Text("\(hiddenApps.count)")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.35), in: Capsule())
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .aspectRatio(1, contentMode: .fit)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                }
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 4) {
+                Image(systemName: sharedModel.isHiddenAppUnlocked ? "lock.open.fill" : "lock.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(lcUI("hidden_folder"))
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+            .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 2, y: 1)
+        }
+    }
+
+    private func expandedLibraryOverlay(title: String, folderApps: [LCAppModel]) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.35))
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        expandedLibraryTitle = nil
+                    }
+                }
+
+            VStack(spacing: 18) {
+                Text(title)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+
+                if folderApps.isEmpty {
+                    Text(lcUI("no_hidden_apps"))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white.opacity(0.7))
+                        .padding(.vertical, 40)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 20) {
+                            ForEach(Array(folderApps.enumerated()), id: \.element) { idx, app in
+                                appTile(app, index: idx)
+                            }
+                        }
+                        .padding(18)
+                    }
+                    .frame(maxHeight: 380)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 360)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.25), lineWidth: 0.6)
+            }
+            .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+            .padding(.horizontal, 24)
+        }
+    }
+
+    // MARK: - App & System Tiles (Zero Clipping on Edit & Context Menu)
 
     private func appTile(_ model: LCAppModel, index: Int) -> some View {
         let jiggleAngle: Double = isEditing ? (index.isMultiple(of: 2) ? (jigglePhase ? 1.4 : -1.3) : (jigglePhase ? -1.4 : 1.3)) : 0
+        let radius = iconDimension * 0.225
 
         return VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 styledAppIcon(model, size: iconDimension)
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .contextMenu {
+                        Button {
+                            handleAppTap(model, skipContainerPicker: true)
+                        } label: {
+                            Label("lc.appBanner.run".loc, systemImage: "play.fill")
+                        }
+                        if #available(iOS 16.1, *) {
+                            Button {
+                                performLaunch(model, multitaskOverride: true)
+                            } label: {
+                                Label("lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle")
+                            }
+                        }
+                        Button {
+                            activeSheet = .appSettings(model)
+                        } label: {
+                            Label("lc.tabView.settings".loc, systemImage: "gearshape")
+                        }
+                        Button {
+                            openDataFolder(model)
+                        } label: {
+                            Label("lc.appBanner.openDataFolder".loc, systemImage: "folder")
+                        }
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                isEditing = true
+                            }
+                        } label: {
+                            Label(lcUI("edit_home_screen"), systemImage: "square.grid.2x2")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            Task { await lcUninstallApp(model) }
+                        } label: {
+                            Label("lc.appBanner.uninstall".loc, systemImage: "trash")
+                        }
+                    }
 
                 if !isEditing && model.uiContainers.count > 1 {
                     Text("\(model.uiContainers.count)")
@@ -664,13 +1005,14 @@ struct LCSpringBoardView: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(.black.opacity(0.85))
                             .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.9), in: Circle())
+                            .background(Color.white.opacity(0.92), in: Circle())
                             .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
                     }
                     .buttonStyle(.plain)
                     .offset(x: -7, y: -7)
                 }
             }
+            .padding(.top, 4)
 
             if !largeIcons {
                 Text(model.appInfo.displayName() ?? model.displayName)
@@ -688,43 +1030,6 @@ struct LCSpringBoardView: View {
                 activeSheet = .appSettings(model)
             } else {
                 handleAppTap(model)
-            }
-        }
-        .contextMenu {
-            Button {
-                handleAppTap(model, skipContainerPicker: true)
-            } label: {
-                Label("lc.appBanner.run".loc, systemImage: "play.fill")
-            }
-            if #available(iOS 16.1, *) {
-                Button {
-                    performLaunch(model, multitaskOverride: true)
-                } label: {
-                    Label("lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle")
-                }
-            }
-            Button {
-                activeSheet = .appSettings(model)
-            } label: {
-                Label("lc.tabView.settings".loc, systemImage: "gearshape")
-            }
-            Button {
-                openDataFolder(model)
-            } label: {
-                Label("lc.appBanner.openDataFolder".loc, systemImage: "folder")
-            }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    isEditing = true
-                }
-            } label: {
-                Label("Edit Home Screen", systemImage: "square.grid.2x2")
-            }
-            Divider()
-            Button(role: .destructive) {
-                Task { await lcUninstallApp(model) }
-            } label: {
-                Label("lc.appBanner.uninstall".loc, systemImage: "trash")
             }
         }
     }
@@ -853,7 +1158,7 @@ struct LCSpringBoardView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11.5, weight: .semibold))
-                        Text("Search")
+                        Text(lcUI("search"))
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
@@ -938,7 +1243,7 @@ struct LCSpringBoardView: View {
                 Button {
                     activeSheet = .customize
                 } label: {
-                    Label("Customize Home Screen", systemImage: "paintbrush")
+                    Label(lcUI("customize_home"), systemImage: "paintbrush")
                 }
                 Button {
                     activeSheet = .settings
@@ -987,7 +1292,7 @@ struct LCSpringBoardView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.white.opacity(0.75))
-                        TextField("Search IPA apps…", text: $searchText)
+                        TextField(lcUI("search_apps"), text: $searchText)
                             .foregroundColor(.white)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
@@ -1021,7 +1326,7 @@ struct LCSpringBoardView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
                         if spotlightResults.isEmpty {
-                            Text("No apps found")
+                            Text(lcUI("no_apps_found"))
                                 .font(.system(size: 14))
                                 .foregroundColor(.secondary)
                                 .frame(maxWidth: .infinity)
@@ -1095,6 +1400,8 @@ struct LCSpringBoardView: View {
             LCiOS18CustomizeSheet(onOpenFullSettings: {
                 activeSheet = .settings
             })
+        case .widgetGallery:
+            LCWidgetGallerySheet()
         case .sources:
             sheetHost(showDoneOverlay: true) {
                 LCSourcesView()
@@ -1108,7 +1415,7 @@ struct LCSpringBoardView: View {
                 LCAppSettingsView(model: app)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") {
+                            Button(lcUI("done")) {
                                 activeSheet = nil
                             }
                         }
@@ -1443,7 +1750,7 @@ struct LCSpringBoardView: View {
                 }
             }
             self.installProgressVisible = false
-            self.showToast("Installed \(finalNewApp.displayName() ?? "App")")
+            self.showToast("\(lcUI("installed")) \(finalNewApp.displayName() ?? "App")")
         }
     }
 }
@@ -1459,7 +1766,7 @@ struct LCiOS18CustomizeSheet: View {
             LCInterfaceSettingsView()
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("All Settings") {
+                        Button(lcUI("all_settings")) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 onOpenFullSettings()
@@ -1467,7 +1774,7 @@ struct LCiOS18CustomizeSheet: View {
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") {
+                        Button(lcUI("done")) {
                             dismiss()
                         }
                         .font(.system(size: 16, weight: .semibold))
@@ -1805,16 +2112,16 @@ struct LCWallpaperPickerRows: View {
 
     private var currentLabel: String {
         switch wallpaperType {
-        case "video": return "Video"
-        case "gif": return "GIF"
-        case "image": return "Photo"
-        default: return "Default"
+        case "video": return lcUI("wp_video")
+        case "gif": return lcUI("wp_gif")
+        case "image": return lcUI("wp_photo")
+        default: return lcUI("wp_default")
         }
     }
 
     var body: some View {
         HStack {
-            Text("Current Wallpaper")
+            Text(lcUI("current_wallpaper"))
             Spacer()
             Text(currentLabel)
                 .foregroundColor(.secondary)
@@ -1823,22 +2130,53 @@ struct LCWallpaperPickerRows: View {
         Button {
             LCWallpaperPickerPresenter.shared.presentPhotoPicker()
         } label: {
-            Label("Choose from Photos (Video / GIF / Photo)", systemImage: "photo.on.rectangle.angled")
+            Label(lcUI("choose_from_photos"), systemImage: "photo.on.rectangle.angled")
         }
 
         Button {
             LCWallpaperPickerPresenter.shared.presentFilePicker()
         } label: {
-            Label("Choose from Files (MP4 / MOV / GIF)", systemImage: "folder")
+            Label(lcUI("choose_from_files"), systemImage: "folder")
         }
 
         if wallpaperType != "default" && !wallpaperFile.isEmpty {
             Button(role: .destructive) {
                 LCWallpaperManager.resetToDefault()
             } label: {
-                Label("Reset to Default Wallpaper", systemImage: "arrow.counterclockwise")
+                Label(lcUI("reset_wallpaper"), systemImage: "arrow.counterclockwise")
             }
         }
+    }
+}
+
+// MARK: - iPhone-Style Drag-to-Reorder Drop Delegate
+
+struct LCAppReorderDropDelegate: DropDelegate {
+    let targetId: String
+    @Binding var draggingId: String?
+    let allKeys: [String]
+    let onReorder: ([String]) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggingId, dragged != targetId else { return }
+        guard let fromIndex = allKeys.firstIndex(of: dragged),
+              let toIndex = allKeys.firstIndex(of: targetId) else {
+            return
+        }
+        var updated = allKeys
+        let item = updated.remove(at: fromIndex)
+        updated.insert(item, at: toIndex)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onReorder(updated)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingId = nil
+        return true
     }
 }
 

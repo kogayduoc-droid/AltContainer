@@ -22,6 +22,7 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) private var ios18AskContainerOnLaunch: Bool = true
 
     @Environment(\.colorScheme) private var systemColorScheme
+    @State private var currentAppIcon: String? = UIApplication.shared.alternateIconName
 
     private var previewIsDark: Bool {
         switch ios18Theme {
@@ -40,8 +41,8 @@ struct LCInterfaceSettingsView: View {
             Section {
                 HStack(spacing: 10) {
                     uiOptionCard(
-                        title: "iOS 18",
-                        subtitle: "Home Screen",
+                        title: lcUI("ui_ios18"),
+                        subtitle: lcUI("ui_ios18_sub"),
                         selected: uiStyle == "ios18"
                     ) {
                         ios18PreviewMockup
@@ -50,8 +51,8 @@ struct LCInterfaceSettingsView: View {
                     }
 
                     uiOptionCard(
-                        title: "Game",
-                        subtitle: "Console Hub",
+                        title: lcUI("ui_game"),
+                        subtitle: lcUI("ui_game_sub"),
                         selected: uiStyle == "game"
                     ) {
                         gamePreviewMockup
@@ -60,8 +61,8 @@ struct LCInterfaceSettingsView: View {
                     }
 
                     uiOptionCard(
-                        title: "Classic",
-                        subtitle: "Tab Bar",
+                        title: lcUI("ui_classic"),
+                        subtitle: lcUI("ui_classic_sub"),
                         selected: uiStyle == "classic"
                     ) {
                         classicPreviewMockup
@@ -72,21 +73,42 @@ struct LCInterfaceSettingsView: View {
                 .padding(.vertical, 10)
                 .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             } header: {
-                Text("UI Style")
+                Text(lcUI("ui_style"))
             } footer: {
-                Text("Choose between iOS 18 Home Screen, Game Hub, or the classic LiveContainer tab interface.")
+                Text(lcUI("ui_style_footer"))
+            }
+
+            Section(lcUI("app_icon")) {
+                HStack(spacing: 14) {
+                    appIconOptionCard(
+                        title: lcUI("icon_default"),
+                        previewAsset: "LCAppIconPreviewDefault",
+                        iconName: nil
+                    )
+                    appIconOptionCard(
+                        title: lcUI("icon_gold"),
+                        previewAsset: "LCAppIconPreviewGold",
+                        iconName: "AppIconGold"
+                    )
+                    appIconOptionCard(
+                        title: lcUI("icon_glass"),
+                        previewAsset: "LCAppIconPreviewGlass",
+                        iconName: "AppIconGlass"
+                    )
+                }
+                .padding(.vertical, 8)
             }
 
             if uiStyle != "classic" {
-                Section("Appearance") {
+                Section(lcUI("appearance")) {
                     if uiStyle == "ios18" {
                         HStack {
-                            Text("Theme")
+                            Text(lcUI("theme"))
                             Spacer()
-                            Picker("Theme", selection: $ios18Theme) {
-                                Text("Light").tag("light")
-                                Text("Dark").tag("dark")
-                                Text("Auto").tag("system")
+                            Picker(lcUI("theme"), selection: $ios18Theme) {
+                                Text(lcUI("theme_light")).tag("light")
+                                Text(lcUI("theme_dark")).tag("dark")
+                                Text(lcUI("theme_auto")).tag("system")
                             }
                             .pickerStyle(.segmented)
                             .frame(maxWidth: 205)
@@ -94,19 +116,19 @@ struct LCInterfaceSettingsView: View {
                     }
 
                     HStack {
-                        Text("iOS 18 Icons")
+                        Text(lcUI("ios18_icons"))
                         Spacer()
-                        Picker("iOS 18 Icons", selection: $ios18IconStyle) {
-                            Text("Light").tag("light")
-                            Text("Dark").tag("dark")
-                            Text("Tinted").tag("tinted")
+                        Picker(lcUI("ios18_icons"), selection: $ios18IconStyle) {
+                            Text(lcUI("theme_light")).tag("light")
+                            Text(lcUI("theme_dark")).tag("dark")
+                            Text(lcUI("icons_tinted")).tag("tinted")
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 205)
                     }
 
                     HStack {
-                        Text("Accent Color")
+                        Text(lcUI("accent_color"))
                         Spacer()
                         HStack(spacing: 10) {
                             ForEach(LCiOS18Accent.allCases) { item in
@@ -130,25 +152,80 @@ struct LCInterfaceSettingsView: View {
                     }
                 }
 
-                Section(uiStyle == "game" ? "Game Hub" : "Home Screen") {
+                Section(uiStyle == "game" ? lcUI("game_hub") : lcUI("home_screen")) {
                     if uiStyle == "ios18" {
-                        Toggle("Large Icons", isOn: $ios18LargeIcons)
-                        Toggle("Dim Wallpaper", isOn: $ios18DimWallpaper)
-                        Toggle("Show Search Pill", isOn: $ios18ShowSearchBar)
+                        Toggle(lcUI("large_icons"), isOn: $ios18LargeIcons)
+                        Toggle(lcUI("dim_wallpaper"), isOn: $ios18DimWallpaper)
+                        Toggle(lcUI("show_search_pill"), isOn: $ios18ShowSearchBar)
                     }
                     if #available(iOS 16.1, *) {
-                        Toggle("Open Apps as Pop-up", isOn: $ios18OpenAsPopup)
+                        Toggle(lcUI("open_as_popup"), isOn: $ios18OpenAsPopup)
                     }
-                    Toggle("Ask Container on Launch", isOn: $ios18AskContainerOnLaunch)
+                    Toggle(lcUI("ask_container"), isOn: $ios18AskContainerOnLaunch)
                 }
 
-                Section("Wallpaper (Video / GIF / Photo)") {
+                Section(lcUI("wallpaper_section")) {
                     LCWallpaperPickerRows()
                 }
             }
         }
-        .navigationTitle("Interface & Home Screen")
+        .navigationTitle(lcUI("interface_home_screen"))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            currentAppIcon = UIApplication.shared.alternateIconName
+        }
+    }
+
+    private func appIconOptionCard(title: String, previewAsset: String, iconName: String?) -> some View {
+        let isSelected = currentAppIcon == iconName
+        return Button {
+            selectAppIcon(iconName)
+        } label: {
+            VStack(spacing: 8) {
+                Image(previewAsset)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? previewAccent : Color.primary.opacity(0.14),
+                                lineWidth: isSelected ? 2.5 : 0.8
+                            )
+                    }
+                    .shadow(color: Color.black.opacity(isSelected ? 0.25 : 0.1), radius: isSelected ? 8 : 3, y: 3)
+
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(isSelected ? previewAccent : Color.secondary.opacity(0.45))
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func selectAppIcon(_ iconName: String?) {
+        guard UIApplication.shared.supportsAlternateIcons else { return }
+        guard currentAppIcon != iconName else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIApplication.shared.setAlternateIconName(iconName) { error in
+            DispatchQueue.main.async {
+                if let error {
+                    lcShowError(error.localizedDescription)
+                } else {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+                        currentAppIcon = UIApplication.shared.alternateIconName
+                    }
+                }
+            }
+        }
     }
 
     private func selectMode(_ style: String) {

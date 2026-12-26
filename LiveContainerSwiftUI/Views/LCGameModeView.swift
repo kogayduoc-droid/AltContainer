@@ -99,7 +99,7 @@ struct LCGameModeView: View {
                 if installProgressVisible {
                     HStack(spacing: 10) {
                         ProgressView().tint(.white).scaleEffect(0.85)
-                        Text("Installing IPA… \(Int(installProgressPercentage * 100))%")
+                        Text("\(lcUI("installing_ipa")) \(Int(installProgressPercentage * 100))%")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.white)
                     }
@@ -140,7 +140,7 @@ struct LCGameModeView: View {
             if let app = containerPickerApp {
                 ForEach(app.uiContainers, id: \.folderName) { container in
                     let isDefault = container.folderName == app.uiDefaultDataFolder
-                    Button(isDefault ? "\(container.name) (Default)" : container.name) {
+                    Button(isDefault ? "\(container.name) (\(lcUI("default_tag")))" : container.name) {
                         app.uiSelectedContainer = container
                         app.appInfo.dataUUID = container.folderName
                         app.uiDefaultDataFolder = container.folderName
@@ -150,7 +150,7 @@ struct LCGameModeView: View {
                 Button("lc.common.cancel".loc, role: .cancel) {}
             }
         } message: {
-            Text("Choose a data container to launch.")
+            Text(lcUI("choose_container_msg"))
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa], multiple: false, callback: { fileUrls in
             if let first = fileUrls.first {
@@ -305,7 +305,7 @@ struct LCGameModeView: View {
                 activeSheet = .settings
             }
             .contextMenu {
-                Button { activeSheet = .customize } label: { Label("Interface & Home Screen", systemImage: "paintbrush.pointed") }
+                Button { activeSheet = .customize } label: { Label(lcUI("interface_home_screen"), systemImage: "paintbrush.pointed") }
                 Button { activeSheet = .settings } label: { Label("lc.tabView.settings".loc, systemImage: "gearshape") }
             }
         }
@@ -350,9 +350,9 @@ struct LCGameModeView: View {
                             .lineLimit(1)
 
                         HStack(spacing: 6) {
-                            statusTag(app.appInfo.isShared ? "Shared" : "Private", color: accentColor)
+                            statusTag(app.appInfo.isShared ? lcUI("shared") : lcUI("private"), color: accentColor)
                             if app.uiContainers.count > 1 {
-                                statusTag("\(app.uiContainers.count) Containers", color: .orange)
+                                statusTag("\(app.uiContainers.count) \(lcUI("status_containers"))", color: .orange)
                             }
                             if app.uiIsJITNeeded {
                                 statusTag("JIT", color: .purple)
@@ -372,7 +372,7 @@ struct LCGameModeView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 15, weight: .bold))
-                            Text("Play")
+                            Text(lcUI("play"))
                                 .font(.system(size: 16, weight: .bold, design: .rounded))
                         }
                         .foregroundColor(.white)
@@ -440,10 +440,10 @@ struct LCGameModeView: View {
                 Image(systemName: "gamecontroller")
                     .font(.system(size: 44, weight: .light))
                     .foregroundColor(.white.opacity(0.7))
-                Text("No Games or Apps Installed")
+                Text(lcUI("no_games"))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(.white)
-                Text("Tap + at the top right to install an IPA")
+                Text(lcUI("no_games_hint"))
                     .font(.system(size: 13))
                     .foregroundColor(.white.opacity(0.6))
             }
@@ -470,7 +470,7 @@ struct LCGameModeView: View {
     private var libraryCarousel: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("LIBRARY")
+                Text(lcUI("library"))
                     .font(.system(size: 12, weight: .black, design: .rounded))
                     .tracking(1.4)
                     .foregroundColor(.white.opacity(0.65))
@@ -479,7 +479,7 @@ struct LCGameModeView: View {
                     Button {
                         Task { await unlockHidden() }
                     } label: {
-                        Label("Unlock Hidden (\(hiddenApps.count))", systemImage: "lock.fill")
+                        Label("\(lcUI("unlock")) (\(hiddenApps.count))", systemImage: "lock.fill")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(.white.opacity(0.85))
                             .padding(.horizontal, 10)
@@ -604,7 +604,7 @@ struct LCGameModeView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .foregroundColor(.white.opacity(0.7))
-                        TextField("Search library…", text: $searchText)
+                        TextField(lcUI("search_library"), text: $searchText)
                             .foregroundColor(.white)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
@@ -682,7 +682,7 @@ struct LCGameModeView: View {
                 LCAppSettingsView(model: app)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { activeSheet = nil }
+                            Button(lcUI("done")) { activeSheet = nil }
                         }
                     }
             }

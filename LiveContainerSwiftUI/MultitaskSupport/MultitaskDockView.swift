@@ -990,14 +990,14 @@ struct DrawerAppItemView: View {
                     dockManager.refreshActiveStates()
                     dockManager.setDockCollapsed(true)
                 } label: {
-                    Label("Show Pop-up", systemImage: "macwindow")
+                    Label(lcUI("show_popup"), systemImage: "macwindow")
                 }
 
                 if entry.state == .active {
                     Button {
                         dockManager.minimizeMultitaskWindow(uuid: running.appUUID)
                     } label: {
-                        Label("Minimize Pop-up", systemImage: "minus.rectangle")
+                        Label(lcUI("minimize_popup"), systemImage: "minus.rectangle")
                     }
                 }
 
@@ -1005,7 +1005,7 @@ struct DrawerAppItemView: View {
                     Button {
                         launchApp(model, multitask: false)
                     } label: {
-                        Label("Open Fullscreen", systemImage: "arrow.up.left.and.arrow.down.right")
+                        Label(lcUI("open_fullscreen"), systemImage: "arrow.up.left.and.arrow.down.right")
                     }
                 }
 
@@ -1015,13 +1015,13 @@ struct DrawerAppItemView: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
                     dockManager.closeMultitaskWindow(uuid: running.appUUID)
                 } label: {
-                    Label("Close Pop-up", systemImage: "xmark.circle")
+                    Label(lcUI("close_popup"), systemImage: "xmark.circle")
                 }
             } else if let model = entry.appModel {
                 Button {
                     launchApp(model, multitask: true)
                 } label: {
-                    Label("Open as Pop-up", systemImage: "rectangle.on.rectangle")
+                    Label(lcUI("open_as_popup_action"), systemImage: "rectangle.on.rectangle")
                 }
 
                 Button {

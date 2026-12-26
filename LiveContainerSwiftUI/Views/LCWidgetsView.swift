@@ -1,0 +1,670 @@
+//
+//  LCWidgetsView.swift
+//  LiveContainerSwiftUI
+//
+//  iOS 18 Home Screen Widget Engine & Gallery:
+//  - Media Widget (Photo / Animated GIF / Looping Short Video)
+//  - Live Weather Widget (Open-Meteo)
+//  - App Status Widget (Apps, Active Pop-ups, Containers, Cert Status)
+//  - Clock & Date Widget
+//  - Battery & Free Storage Widget
+//
+
+import AVFoundation
+import Foundation
+import PhotosUI
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+// MARK: - Widget Models & Store
+
+enum LCWidgetKind: String, Codable, CaseIterable, Identifiable {
+    case media
+    case weather
+    case appStatus
+    case clock
+    case battery
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .media: return lcUI("widget_media")
+        case .weather: return lcUI("widget_weather")
+        case .appStatus: return lcUI("widget_status")
+        case .clock: return lcUI("widget_clock")
+        case .battery: return lcUI("widget_battery")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .media: return lcUI("widget_media_desc")
+        case .weather: return lcUI("widget_weather_desc")
+        case .appStatus: return lcUI("widget_status_desc")
+        case .clock: return lcUI("widget_clock_desc")
+        case .battery: return lcUI("widget_battery_desc")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .media: return "photo.tv"
+        case .weather: return "cloud.sun.fill"
+        case .appStatus: return "app.badge.checkmark.fill"
+        case .clock: return "clock.fill"
+        case .battery: return "battery.100.bolt"
+        }
+    }
+}
+
+enum LCWidgetSize: String, Codable {
+    case small  // 2 columns wide (half row)
+    case medium // 4 columns wide (full row)
+}
+
+struct LCWidgetItem: Codable, Identifiable, Equatable {
+    let id: String
+    var kind: LCWidgetKind
+    var size: LCWidgetSize
+    var mediaFile: String?
+    var mediaType: String?
+    var mediaVersion: Int?
+}
+
+final class LCWidgetStore: ObservableObject {
+    static let shared = LCWidgetStore()
+    private let storageKey = "LCiOS18HomeWidgets_v1"
+
+    @Published var widgets: [LCWidgetItem] = []
+
+    private init() {
+        load()
+    }
+
+    func load() {
+        if let data = LCUtils.appGroupUserDefault.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([LCWidgetItem].self, from: data) {
+            widgets = decoded
+        } else {
+            // Default starter widgets
+            widgets = [
+                LCWidgetItem(id: "w-default-weather", kind: .weather, size: .small),
+                LCWidgetItem(id: "w-default-status", kind: .appStatus, size: .small)
+            ]
+        }
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(widgets) {
+            LCUtils.appGroupUserDefault.set(data, forKey: storageKey)
+        }
+    }
+
+    func addWidget(kind: LCWidgetKind, size: LCWidgetSize) {
+        let item = LCWidgetItem(id: "w-\(UUID().uuidString)", kind: kind, size: size)
+        widgets.append(item)
+        save()
+    }
+
+    func removeWidget(id: String) {
+        if let item = widgets.first(where: { $0.id == id }), let file = item.mediaFile {
+            try? FileManager.default.removeItem(at: LCPath.docPath.appendingPathComponent(file))
+        }
+        widgets.removeAll { $0.id == id }
+        save()
+    }
+
+    func saveMedia(for widgetId: String, from sourceURL: URL, forcedType: String? = nil) throws {
+        let fm = FileManager.default
+        let didAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let detectedType = forcedType ?? LCWallpaperManager.detectType(for: sourceURL)
+        let ext: String = {
+            let raw = sourceURL.pathExtension.lowercased()
+            if !raw.isEmpty { return raw }
+            switch detectedType {
+            case "video": return "mp4"
+            case "gif": return "gif"
+            default: return "jpg"
+            }
+        }()
+
+        let filename = "LCWidget_\(widgetId).\(ext)"
+        let destURL = LCPath.docPath.appendingPathComponent(filename)
+        if fm.fileExists(atPath: destURL.path) { try fm.removeItem(at: destURL) }
+        try fm.copyItem(at: sourceURL, to: destURL)
+
+        if let idx = widgets.firstIndex(where: { $0.id == widgetId }) {
+            widgets[idx].mediaFile = filename
+            widgets[idx].mediaType = detectedType
+            widgets[idx].mediaVersion = (widgets[idx].mediaVersion ?? 0) + 1
+            save()
+        }
+    }
+}
+
+// MARK: - Direct UIKit Media Picker for Media Widgets
+
+final class LCWidgetMediaPickerPresenter: NSObject, PHPickerViewControllerDelegate {
+    static let shared = LCWidgetMediaPickerPresenter()
+    private var targetWidgetId: String?
+
+    func presentPicker(for widgetId: String) {
+        targetWidgetId = widgetId
+        DispatchQueue.main.async {
+            guard let presenter = lcTopViewController() else { return }
+            var config = PHPickerConfiguration()
+            config.selectionLimit = 1
+            config.filter = .any(of: [.images, .videos])
+            config.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: config)
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let widgetId = targetWidgetId, let provider = results.first?.itemProvider else { return }
+
+        let typeId: String
+        let forcedType: String
+        if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+            typeId = UTType.movie.identifier
+            forcedType = "video"
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier) {
+            typeId = UTType.gif.identifier
+            forcedType = "gif"
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            typeId = UTType.image.identifier
+            forcedType = "image"
+        } else {
+            return
+        }
+
+        provider.loadFileRepresentation(forTypeIdentifier: typeId) { url, error in
+            guard let url, error == nil else { return }
+            let ext = url.pathExtension.isEmpty
+                ? (forcedType == "video" ? "mp4" : (forcedType == "gif" ? "gif" : "jpg"))
+                : url.pathExtension
+            let tempCopy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lc_widget_\(UUID().uuidString).\(ext)")
+            do {
+                try FileManager.default.copyItem(at: url, to: tempCopy)
+                DispatchQueue.main.async {
+                    try? LCWidgetStore.shared.saveMedia(for: widgetId, from: tempCopy, forcedType: forcedType)
+                    try? FileManager.default.removeItem(at: tempCopy)
+                }
+            } catch {}
+        }
+    }
+}
+
+// MARK: - Live Weather Service (Open-Meteo, no API key required)
+
+final class LCWeatherService: ObservableObject {
+    static let shared = LCWeatherService()
+
+    @Published var city: String = "Weather"
+    @Published var temperature: Int?
+    @Published var highTemp: Int?
+    @Published var lowTemp: Int?
+    @Published var weatherCode: Int = 0
+    @Published var isLoading: Bool = false
+
+    private var lastFetch: Date?
+
+    func refreshIfNeeded(force: Bool = false) {
+        if !force, let lastFetch, Date().timeIntervalSince(lastFetch) < 1800, temperature != nil {
+            return
+        }
+        guard !isLoading else { return }
+        isLoading = true
+
+        Task {
+            defer {
+                DispatchQueue.main.async { self.isLoading = false }
+            }
+            var lat = 10.8231
+            var lon = 106.6297
+            var resolvedCity = "Ho Chi Minh"
+
+            // Best-effort IP geolocation for local city
+            if let geoURL = URL(string: "https://ipwho.is/"),
+               let (geoData, _) = try? await URLSession.shared.data(from: geoURL),
+               let json = try? JSONSerialization.jsonObject(with: geoData) as? [String: Any],
+               let success = json["success"] as? Bool, success {
+                if let c = json["city"] as? String, !c.isEmpty { resolvedCity = c }
+                if let la = json["latitude"] as? Double { lat = la }
+                if let lo = json["longitude"] as? Double { lon = lo }
+            }
+
+            let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+            guard let weatherURL = URL(string: urlStr),
+                  let (data, _) = try? await URLSession.shared.data(from: weatherURL),
+                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return
+            }
+
+            let current = dict["current"] as? [String: Any]
+            let daily = dict["daily"] as? [String: Any]
+            let temp = (current?["temperature_2m"] as? Double).map { Int(round($0)) }
+            let code = current?["weather_code"] as? Int ?? 0
+            let hi = ((daily?["temperature_2m_max"] as? [Double])?.first).map { Int(round($0)) }
+            let lo = ((daily?["temperature_2m_min"] as? [Double])?.first).map { Int(round($0)) }
+
+            DispatchQueue.main.async {
+                self.city = resolvedCity
+                self.temperature = temp
+                self.highTemp = hi
+                self.lowTemp = lo
+                self.weatherCode = code
+                self.lastFetch = Date()
+            }
+        }
+    }
+
+    var symbolName: String {
+        switch weatherCode {
+        case 0: return "sun.max.fill"
+        case 1, 2, 3: return "cloud.sun.fill"
+        case 45, 48: return "cloud.fog.fill"
+        case 51...67, 80...82: return "cloud.rain.fill"
+        case 71...77: return "snowflake"
+        case 95...99: return "cloud.bolt.rain.fill"
+        default: return "cloud.sun.fill"
+        }
+    }
+
+    var conditionText: String {
+        switch weatherCode {
+        case 0: return lcUI("weather_clear")
+        case 1, 2, 3: return lcUI("weather_cloudy")
+        case 45, 48: return lcUI("weather_fog")
+        case 51...67, 80...82: return lcUI("weather_rain")
+        case 95...99: return lcUI("weather_storm")
+        default: return lcUI("weather_cloudy")
+        }
+    }
+}
+
+// MARK: - Home Screen Widget Renderer
+
+struct LCHomeWidgetView: View {
+    let item: LCWidgetItem
+    let isEditing: Bool
+    let jiggleAngle: Double
+    var onRemove: () -> Void
+
+    @EnvironmentObject private var sharedModel: SharedModel
+    @ObservedObject private var weather = LCWeatherService.shared
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            widgetBody
+                .frame(maxWidth: .infinity)
+                .frame(height: 146)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
+
+            if isEditing {
+                Button(action: onRemove) {
+                    Image(systemName: "minus")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.black.opacity(0.85))
+                        .frame(width: 24, height: 24)
+                        .background(Color.white.opacity(0.92), in: Circle())
+                        .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                }
+                .buttonStyle(.plain)
+                .offset(x: -6, y: -6)
+            }
+        }
+        .rotationEffect(.degrees(jiggleAngle))
+    }
+
+    @ViewBuilder
+    private var widgetBody: some View {
+        switch item.kind {
+        case .media:
+            mediaWidget
+        case .weather:
+            weatherWidget
+        case .appStatus:
+            appStatusWidget
+        case .clock:
+            clockWidget
+        case .battery:
+            batteryWidget
+        }
+    }
+
+    // 1. Media Widget (Photo / GIF / Short Video)
+    private var mediaWidget: some View {
+        let url = item.mediaFile.flatMap { LCWallpaperManager.currentWallpaperURL(filename: $0) }
+        return ZStack {
+            if let url {
+                GeometryReader { geo in
+                    Group {
+                        if item.mediaType == "video" {
+                            LCVideoWallpaperView(url: url)
+                                .id("wvid-\(item.id)-\(item.mediaVersion ?? 0)")
+                        } else if item.mediaType == "gif" {
+                            LCAnimatedGIFWallpaperView(url: url)
+                                .id("wgif-\(item.id)-\(item.mediaVersion ?? 0)")
+                        } else if let img = UIImage(contentsOfFile: url.path) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                }
+            } else {
+                LinearGradient(
+                    colors: [Color(red: 0.16, green: 0.18, blue: 0.28), Color(red: 0.08, green: 0.09, blue: 0.15)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                VStack(spacing: 8) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundColor(.white.opacity(0.85))
+                    Text(lcUI("widget_no_media"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 10)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isEditing || url == nil {
+                LCWidgetMediaPickerPresenter.shared.presentPicker(for: item.id)
+            }
+        }
+        .contextMenu {
+            Button {
+                LCWidgetMediaPickerPresenter.shared.presentPicker(for: item.id)
+            } label: {
+                Label(lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled")
+            }
+        }
+    }
+
+    // 2. Weather Widget
+    private var weatherWidget: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.14, green: 0.45, blue: 0.85), Color(red: 0.08, green: 0.24, blue: 0.54)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(weather.city)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: weather.symbolName)
+                        .symbolRenderingMode(.multicolor)
+                        .font(.system(size: 18))
+                }
+                if let temp = weather.temperature {
+                    Text("\(temp)°")
+                        .font(.system(size: 38, weight: .light, design: .rounded))
+                        .foregroundColor(.white)
+                } else {
+                    Text("--°")
+                        .font(.system(size: 36, weight: .light, design: .rounded))
+                        .foregroundColor(.white.opacity(0.75))
+                }
+                Spacer(minLength: 0)
+                Text(weather.temperature == nil ? lcUI("weather_loading") : weather.conditionText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.white.opacity(0.9))
+                if let hi = weather.highTemp, let lo = weather.lowTemp {
+                    Text("H:\(hi)°  L:\(lo)°")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.78))
+                }
+            }
+            .padding(14)
+        }
+        .onAppear {
+            weather.refreshIfNeeded()
+        }
+        .onTapGesture {
+            if !isEditing {
+                weather.refreshIfNeeded(force: true)
+            }
+        }
+    }
+
+    // 3. App Status Widget
+    private var appStatusWidget: some View {
+        let appsCount = sharedModel.apps.count + sharedModel.hiddenApps.count
+        let containersCount = sharedModel.appDataFolderNames.count
+        let popupsCount: Int = {
+            if #available(iOS 16.0, *) {
+                return MultitaskDockManager.shared.apps.count
+            }
+            return 0
+        }()
+        let hasCert = LCSharedUtils.certificatePassword() != nil
+
+        return ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Color.black.opacity(0.28)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(hasCert ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(hasCert ? lcUI("status_cert_ok") : lcUI("status_cert_missing"))
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 8) {
+                    statPill(value: "\(appsCount)", label: lcUI("status_apps"), color: .blue)
+                    statPill(value: "\(popupsCount)", label: lcUI("status_popups"), color: .green)
+                    if item.size == .medium {
+                        statPill(value: "\(containersCount)", label: lcUI("status_containers"), color: .purple)
+                    }
+                }
+            }
+            .padding(13)
+        }
+    }
+
+    private func statPill(value: String, label: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(.white.opacity(0.75))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(color.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    // 4. Clock & Date Widget
+    private var clockWidget: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let now = context.date
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.10, green: 0.11, blue: 0.16), Color(red: 0.04, green: 0.05, blue: 0.08)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(now.formatted(.dateTime.weekday(.wide)).uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(Color(red: 1, green: 59/255, blue: 48/255))
+                        .lineLimit(1)
+                    Text(now.formatted(.dateTime.hour().minute()))
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    Spacer(minLength: 0)
+                    Text(now.formatted(.dateTime.day().month(.abbreviated).year()))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.72))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+            }
+        }
+    }
+
+    // 5. Battery & Storage Widget
+    private var batteryWidget: some View {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawLevel = UIDevice.current.batteryLevel
+        let level: Double = rawLevel >= 0 ? Double(rawLevel) : 0.82
+        let pct = Int(round(level * 100))
+        let isCharging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
+        let freeGB = Self.freeDiskSpaceGB()
+
+        return ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Color.black.opacity(0.28)
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.16), lineWidth: 7)
+                    Circle()
+                        .trim(from: 0, to: level)
+                        .stroke(level < 0.2 ? Color.red : Color.green, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: 1) {
+                        if isCharging {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.green)
+                        }
+                        Text("\(pct)%")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                    }
+                }
+                .frame(width: 70, height: 70)
+
+                if item.size == .medium {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(lcUI("battery_title"))
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                        Text("\(lcUI("storage_free")): \(freeGB) GB")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.78))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private static func freeDiskSpaceGB() -> String {
+        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
+           let free = attrs[.systemFreeSize] as? NSNumber {
+            let gb = free.doubleValue / 1_073_741_824.0
+            return String(format: "%.1f", gb)
+        }
+        return "--"
+    }
+}
+
+// MARK: - iOS 18 Widget Gallery Sheet
+
+struct LCWidgetGallerySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = LCWidgetStore.shared
+
+    var body: some View {
+        NavigationView {
+            List {
+                ForEach(LCWidgetKind.allCases) { kind in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: kind.symbol)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.accentColor)
+                                .frame(width: 34, height: 34)
+                                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(kind.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text(kind.subtitle)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                store.addWidget(kind: kind, size: .small)
+                                dismiss()
+                            } label: {
+                                Text("+ \(lcUI("widget_size_small")) (2×2)")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                store.addWidget(kind: kind, size: .medium)
+                                dismiss()
+                            } label: {
+                                Text("+ \(lcUI("widget_size_medium")) (4×2)")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .navigationTitle(lcUI("widgets_gallery"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(lcUI("done")) { dismiss() }
+                        .font(.system(size: 16, weight: .semibold))
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+}

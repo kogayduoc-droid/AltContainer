@@ -215,9 +215,9 @@ struct LCSettingsView: View {
                         LCInterfaceSettingsView()
                     } label: {
                         HStack {
-                            Label("Interface & Home Screen", systemImage: "paintbrush.pointed")
+                            Label(lcUI("interface_home_screen"), systemImage: "paintbrush.pointed")
                             Spacer()
-                            Text(uiStyle == "game" ? "Game" : (uiStyle == "classic" ? "Classic" : "iOS 18"))
+                            Text(uiStyle == "game" ? lcUI("ui_game") : (uiStyle == "classic" ? lcUI("ui_classic") : lcUI("ui_ios18")))
                                 .foregroundColor(.secondary)
                         }
                     }
@@ -295,9 +295,23 @@ struct LCSettingsView: View {
                 }
                 
                 Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("LiveContainer — iOS 18 Edition")
+                            .font(.headline)
+                        Text("An enhanced alternative edition of LiveContainer featuring an iOS 18 Home Screen, interactive Widgets, App Library, Game Hub, Video/GIF Wallpapers, and a Side Multitask Drawer.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
                     HStack {
                         Image("GitHub")
-                        Button("LiveContainer/LiveContainer") {
+                        Button("kogayduoc-droid/LiveContainer-iOS18") {
+                            UIApplication.shared.open(URL(string: "https://github.com/kogayduoc-droid/LiveContainer-iOS18")!)
+                        }
+                    }
+                    HStack {
+                        Image("GitHub")
+                        Button("Upstream: LiveContainer/LiveContainer") {
                             openGitHub()
                         }
                     }
@@ -316,7 +330,7 @@ struct LCSettingsView: View {
                 } header: {
                     Text("lc.settings.about".loc)
                 } footer: {
-                    Text("lc.settings.warning".loc)
+                    Text("LiveContainer — iOS 18 Edition is an unofficial community UI edition built on upstream LiveContainer. " + "lc.settings.warning".loc)
                 }
                 
                 VStack{
