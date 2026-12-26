@@ -1454,109 +1454,25 @@ struct LCiOS18CustomizeSheet: View {
     @Environment(\.dismiss) private var dismiss
     var onOpenFullSettings: () -> Void
 
-    @AppStorage("LCiOS18Theme", store: LCUtils.appGroupUserDefault) private var themeSetting: String = "system"
-    @AppStorage("LCiOS18IconStyle", store: LCUtils.appGroupUserDefault) private var iconStyle: String = "light"
-    @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) private var accentKey: String = "cobalt"
-    @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var largeIcons: Bool = false
-    @AppStorage("LCiOS18DimWallpaper", store: LCUtils.appGroupUserDefault) private var dimWallpaper: Bool = false
-    @AppStorage("LCiOS18ShowSearchBar", store: LCUtils.appGroupUserDefault) private var showSearchBar: Bool = true
-    @AppStorage("LCiOS18OpenAsPopup", store: LCUtils.appGroupUserDefault) private var openAsPopup: Bool = false
-    @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) private var askContainerOnLaunch: Bool = true
-
     var body: some View {
         NavigationView {
-            Form {
-                Section("Appearance") {
-                    HStack {
-                        Text("Theme")
-                        Spacer()
-                        Picker("Theme", selection: $themeSetting) {
-                            Text("Light").tag("light")
-                            Text("Dark").tag("dark")
-                            Text("Auto").tag("system")
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 210)
-                    }
-
-                    HStack {
-                        Text("iOS 18 Icons")
-                        Spacer()
-                        Picker("Icons", selection: $iconStyle) {
-                            Text("Light").tag("light")
-                            Text("Dark").tag("dark")
-                            Text("Tinted").tag("tinted")
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 210)
-                    }
-
-                    HStack {
-                        Text("Accent Color")
-                        Spacer()
-                        HStack(spacing: 10) {
-                            ForEach(LCiOS18Accent.allCases) { item in
-                                Button {
-                                    accentKey = item.rawValue
-                                } label: {
-                                    Circle()
-                                        .fill(item.color)
-                                        .frame(width: 24, height: 24)
-                                        .overlay {
-                                            if accentKey == item.rawValue {
-                                                Circle()
-                                                    .strokeBorder(Color.primary, lineWidth: 2)
-                                                    .padding(-3)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
+            LCInterfaceSettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("All Settings") {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                onOpenFullSettings()
                             }
                         }
                     }
-                }
-
-                Section("Home Screen") {
-                    Toggle("Large Icons", isOn: $largeIcons)
-                    Toggle("Dim Wallpaper", isOn: $dimWallpaper)
-                    Toggle("Show Search Pill", isOn: $showSearchBar)
-                    if #available(iOS 16.1, *) {
-                        Toggle("Open Apps as Pop-up", isOn: $openAsPopup)
-                    }
-                    Toggle("Ask Container on Launch", isOn: $askContainerOnLaunch)
-                }
-
-                Section("Wallpaper (Video / GIF / Photo)") {
-                    LCWallpaperPickerRows()
-                }
-
-                Section {
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            onOpenFullSettings()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") {
+                            dismiss()
                         }
-                    } label: {
-                        HStack {
-                            Text("All LiveContainer Settings")
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.secondary)
-                        }
+                        .font(.system(size: 16, weight: .semibold))
                     }
                 }
-            }
-            .navigationTitle("Customize")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                    .font(.system(size: 16, weight: .semibold))
-                }
-            }
         }
         .navigationViewStyle(.stack)
     }
