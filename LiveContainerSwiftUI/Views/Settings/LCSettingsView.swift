@@ -53,7 +53,7 @@ struct LCSettingsView: View {
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
-    @AppStorage("LCiOS18UseClassicUI", store: LCUtils.appGroupUserDefault) var useClassicUI = false
+    @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) var uiStyle: String = "ios18"
     
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
@@ -217,7 +217,7 @@ struct LCSettingsView: View {
                         HStack {
                             Label("Interface & Home Screen", systemImage: "paintbrush.pointed")
                             Spacer()
-                            Text(useClassicUI ? "Classic" : "iOS 18")
+                            Text(uiStyle == "game" ? "Game" : (uiStyle == "classic" ? "Classic" : "iOS 18"))
                                 .foregroundColor(.secondary)
                         }
                     }

@@ -11,7 +11,7 @@ import SwiftUI
 import UIKit
 
 struct LCInterfaceSettingsView: View {
-    @AppStorage("LCiOS18UseClassicUI", store: LCUtils.appGroupUserDefault) private var useClassicUI = false
+    @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) private var uiStyle: String = "ios18"
     @AppStorage("LCiOS18Theme", store: LCUtils.appGroupUserDefault) private var ios18Theme: String = "system"
     @AppStorage("LCiOS18IconStyle", store: LCUtils.appGroupUserDefault) private var ios18IconStyle: String = "light"
     @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) private var ios18Accent: String = "cobalt"
@@ -38,47 +38,59 @@ struct LCInterfaceSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 16) {
+                HStack(spacing: 10) {
                     uiOptionCard(
                         title: "iOS 18",
                         subtitle: "Home Screen",
-                        selected: !useClassicUI
+                        selected: uiStyle == "ios18"
                     ) {
                         ios18PreviewMockup
                     } onSelect: {
-                        selectMode(classic: false)
+                        selectMode("ios18")
+                    }
+
+                    uiOptionCard(
+                        title: "Game",
+                        subtitle: "Console Hub",
+                        selected: uiStyle == "game"
+                    ) {
+                        gamePreviewMockup
+                    } onSelect: {
+                        selectMode("game")
                     }
 
                     uiOptionCard(
                         title: "Classic",
                         subtitle: "Tab Bar",
-                        selected: useClassicUI
+                        selected: uiStyle == "classic"
                     ) {
                         classicPreviewMockup
                     } onSelect: {
-                        selectMode(classic: true)
+                        selectMode("classic")
                     }
                 }
                 .padding(.vertical, 10)
-                .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             } header: {
                 Text("UI Style")
             } footer: {
-                Text("Choose between the full-screen iOS 18 Home Screen or the classic LiveContainer tab interface.")
+                Text("Choose between iOS 18 Home Screen, Game Hub, or the classic LiveContainer tab interface.")
             }
 
-            if !useClassicUI {
+            if uiStyle != "classic" {
                 Section("Appearance") {
-                    HStack {
-                        Text("Theme")
-                        Spacer()
-                        Picker("Theme", selection: $ios18Theme) {
-                            Text("Light").tag("light")
-                            Text("Dark").tag("dark")
-                            Text("Auto").tag("system")
+                    if uiStyle == "ios18" {
+                        HStack {
+                            Text("Theme")
+                            Spacer()
+                            Picker("Theme", selection: $ios18Theme) {
+                                Text("Light").tag("light")
+                                Text("Dark").tag("dark")
+                                Text("Auto").tag("system")
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 205)
                         }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 205)
                     }
 
                     HStack {
@@ -118,10 +130,12 @@ struct LCInterfaceSettingsView: View {
                     }
                 }
 
-                Section("Home Screen") {
-                    Toggle("Large Icons", isOn: $ios18LargeIcons)
-                    Toggle("Dim Wallpaper", isOn: $ios18DimWallpaper)
-                    Toggle("Show Search Pill", isOn: $ios18ShowSearchBar)
+                Section(uiStyle == "game" ? "Game Hub" : "Home Screen") {
+                    if uiStyle == "ios18" {
+                        Toggle("Large Icons", isOn: $ios18LargeIcons)
+                        Toggle("Dim Wallpaper", isOn: $ios18DimWallpaper)
+                        Toggle("Show Search Pill", isOn: $ios18ShowSearchBar)
+                    }
                     if #available(iOS 16.1, *) {
                         Toggle("Open Apps as Pop-up", isOn: $ios18OpenAsPopup)
                     }
@@ -137,11 +151,11 @@ struct LCInterfaceSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func selectMode(classic: Bool) {
-        guard useClassicUI != classic else { return }
+    private func selectMode(_ style: String) {
+        guard uiStyle != style else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            useClassicUI = classic
+            uiStyle = style
         }
     }
 
@@ -299,6 +313,96 @@ struct LCInterfaceSettingsView: View {
                     .fill(glyphColor)
                     .frame(width: size * 0.42, height: size * 0.42)
             }
+    }
+
+    // MARK: - Live Miniature Game Hub Mockup
+
+    private var gamePreviewMockup: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.05, blue: 0.10)
+            RadialGradient(
+                colors: [previewAccent.opacity(0.45), .clear],
+                center: .topLeading,
+                startRadius: 2,
+                endRadius: 90
+            )
+            RadialGradient(
+                colors: [Color.purple.opacity(0.35), .clear],
+                center: .bottomTrailing,
+                startRadius: 2,
+                endRadius: 90
+            )
+
+            VStack(spacing: 0) {
+                // Mini Dynamic Island
+                Capsule()
+                    .fill(Color.black.opacity(0.85))
+                    .frame(width: 24, height: 6)
+                    .padding(.top, 6)
+
+                // Mini HUD bar
+                HStack {
+                    Capsule()
+                        .fill(previewAccent.opacity(0.45))
+                        .frame(width: 26, height: 7)
+                    Spacer()
+                    Circle().fill(Color.white.opacity(0.25)).frame(width: 7, height: 7)
+                    Circle().fill(Color.white.opacity(0.25)).frame(width: 7, height: 7)
+                }
+                .padding(.horizontal, 7)
+                .padding(.top, 6)
+
+                // Mini Hero Card
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(previewAccent)
+                            .frame(width: 20, height: 20)
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Capsule().fill(Color.white.opacity(0.85)).frame(width: 28, height: 3.5)
+                            Capsule().fill(Color.white.opacity(0.45)).frame(width: 18, height: 2.5)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    Capsule()
+                        .fill(previewAccent)
+                        .frame(height: 11)
+                        .overlay {
+                            Capsule().fill(Color.white.opacity(0.9)).frame(width: 16, height: 2.5)
+                        }
+                }
+                .padding(6)
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(previewAccent.opacity(0.55), lineWidth: 0.7)
+                }
+                .padding(.horizontal, 7)
+                .padding(.top, 7)
+
+                Spacer(minLength: 4)
+
+                // Mini Horizontal Game Carousel
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { idx in
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(idx == 0 ? previewAccent.opacity(0.35) : Color.white.opacity(0.1))
+                            .frame(height: 30)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(idx == 0 ? previewAccent : (idx == 1 ? Color.purple : Color.orange))
+                                    .frame(width: 14, height: 14)
+                            }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(idx == 0 ? previewAccent : Color.white.opacity(0.15), lineWidth: idx == 0 ? 1 : 0.5)
+                            }
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.bottom, 10)
+            }
+        }
     }
 
     // MARK: - Miniature Classic LiveContainer Mockup

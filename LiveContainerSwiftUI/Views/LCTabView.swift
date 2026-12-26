@@ -18,13 +18,14 @@ struct LCTabView: View {
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
-    @AppStorage("LCiOS18UseClassicUI", store: LCUtils.appGroupUserDefault) private var useClassicUI = false
+    @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) private var uiStyle: String = "ios18"
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
         Group {
-            if useClassicUI {
+            switch uiStyle {
+            case "classic":
                 TabView(selection: $sharedModel.selectedTab) {
                     if DataManager.shared.model.multiLCStatus != 2 {
                         LCSourcesView()
@@ -52,7 +53,9 @@ struct LCTabView: View {
                         }
                         .tag(LCTabIdentifier.settings)
                 }
-            } else {
+            case "game":
+                LCGameModeView()
+            default:
                 LCSpringBoardView()
             }
         }
