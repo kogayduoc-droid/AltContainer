@@ -156,9 +156,11 @@ struct LCInterfaceSettingsView: View {
     ) -> some View {
         Button(action: onSelect) {
             VStack(spacing: 10) {
-                preview()
-                    .frame(maxWidth: .infinity)
+                Color.clear
                     .aspectRatio(0.56, contentMode: .fit)
+                    .overlay {
+                        preview()
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -201,9 +203,13 @@ struct LCInterfaceSettingsView: View {
         let gridCols = Array(repeating: GridItem(.flexible(), spacing: ios18LargeIcons ? 7 : 5), count: cols)
 
         return ZStack {
-            Image(previewIsDark ? "LCWallpaperDark" : "LCWallpaperLight")
-                .resizable()
-                .scaledToFill()
+            GeometryReader { geo in
+                Image(previewIsDark ? "LCWallpaperDark" : "LCWallpaperLight")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
 
             Color.black.opacity(ios18DimWallpaper ? 0.48 : 0.14)
 
@@ -218,7 +224,7 @@ struct LCInterfaceSettingsView: View {
                 LazyVGrid(columns: gridCols, spacing: ios18LargeIcons ? 8 : 6) {
                     ForEach(0..<count, id: \.self) { idx in
                         VStack(spacing: 2.5) {
-                            miniIcon(color: iconColors[idx % iconColors.count], size: ios18LargeIcons ? 24 : 18)
+                            miniIcon(color: iconColors[idx % iconColors.count], size: ios18LargeIcons ? 22 : 17)
                             if !ios18LargeIcons {
                                 Capsule()
                                     .fill((!previewIsDark && !ios18DimWallpaper ? Color.black : Color.white).opacity(0.65))
@@ -251,13 +257,13 @@ struct LCInterfaceSettingsView: View {
                 }
 
                 // Mini floating glass Dock
-                HStack(spacing: 6) {
-                    miniIcon(color: .blue, size: 17)
-                    miniIcon(color: .pink, size: 17)
-                    miniIcon(color: .green, size: 17)
-                    miniIcon(color: Color(white: 0.48), size: 17)
+                HStack(spacing: 5) {
+                    miniIcon(color: .blue, size: 16)
+                    miniIcon(color: .pink, size: 16)
+                    miniIcon(color: .green, size: 16)
+                    miniIcon(color: Color(white: 0.48), size: 16)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 5)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay {

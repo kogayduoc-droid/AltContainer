@@ -1716,94 +1716,92 @@ struct LCAnimatedGIFWallpaperView: UIViewRepresentable {
     }
 }
 
-// MARK: - Photos Library Picker (Videos, GIFs, Photos)
+// MARK: - Direct UIKit Wallpaper Picker Presenter (works reliably inside Form/Sheet)
 
-struct LCPhotoLibraryWallpaperPicker: UIViewControllerRepresentable {
-    var onPicked: (URL, String) -> Void
-    var onCancel: () -> Void
+final class LCWallpaperPickerPresenter: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+    static let shared = LCWallpaperPickerPresenter()
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onPicked: onPicked, onCancel: onCancel)
-    }
-
-    func makeUIViewController(context: Context) -> PHPickerViewController {
-        var config = PHPickerConfiguration()
-        config.selectionLimit = 1
-        config.filter = .any(of: [.images, .videos])
-        config.preferredAssetRepresentationMode = .current
-        let picker = PHPickerViewController(configuration: config)
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        let onPicked: (URL, String) -> Void
-        let onCancel: () -> Void
-
-        init(onPicked: @escaping (URL, String) -> Void, onCancel: @escaping () -> Void) {
-            self.onPicked = onPicked
-            self.onCancel = onCancel
+    func presentPhotoPicker() {
+        DispatchQueue.main.async {
+            guard let presenter = lcTopViewController() else { return }
+            var config = PHPickerConfiguration()
+            config.selectionLimit = 1
+            config.filter = .any(of: [.images, .videos])
+            config.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: config)
+            picker.delegate = self
+            presenter.present(picker, animated: true)
         }
+    }
 
-        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            picker.dismiss(animated: true)
-            guard let provider = results.first?.itemProvider else {
-                onCancel()
+    func presentFilePicker() {
+        DispatchQueue.main.async {
+            guard let presenter = lcTopViewController() else { return }
+            let types: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .gif, .image]
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+            picker.allowsMultipleSelection = false
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+
+        if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+            loadFile(provider: provider, typeIdentifier: UTType.movie.identifier, forcedType: "video")
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier) {
+            loadFile(provider: provider, typeIdentifier: UTType.gif.identifier, forcedType: "gif")
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            loadFile(provider: provider, typeIdentifier: UTType.image.identifier, forcedType: "image")
+        }
+    }
+
+    private func loadFile(provider: NSItemProvider, typeIdentifier: String, forcedType: String) {
+        provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
+            guard let url, error == nil else {
+                if let error {
+                    DispatchQueue.main.async { lcShowError(error.localizedDescription) }
+                }
                 return
             }
-
-            if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                loadFile(provider: provider, typeIdentifier: UTType.movie.identifier, forcedType: "video")
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier) {
-                loadFile(provider: provider, typeIdentifier: UTType.gif.identifier, forcedType: "gif")
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                loadFile(provider: provider, typeIdentifier: UTType.image.identifier, forcedType: "image")
-            } else {
-                onCancel()
+            let ext = url.pathExtension.isEmpty
+                ? (forcedType == "video" ? "mp4" : (forcedType == "gif" ? "gif" : "jpg"))
+                : url.pathExtension
+            let tempCopy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lc_wp_pick_\(UUID().uuidString).\(ext)")
+            do {
+                try FileManager.default.copyItem(at: url, to: tempCopy)
+                DispatchQueue.main.async {
+                    do {
+                        _ = try LCWallpaperManager.saveWallpaper(from: tempCopy, forcedType: forcedType)
+                    } catch {
+                        lcShowError(error.localizedDescription)
+                    }
+                    try? FileManager.default.removeItem(at: tempCopy)
+                }
+            } catch {
+                DispatchQueue.main.async { lcShowError(error.localizedDescription) }
             }
         }
+    }
 
-        private func loadFile(provider: NSItemProvider, typeIdentifier: String, forcedType: String) {
-            provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
-                guard let url, error == nil else {
-                    DispatchQueue.main.async {
-                        if let error { lcShowError(error.localizedDescription) }
-                        self.onCancel()
-                    }
-                    return
-                }
-                // Copy immediately before the temporary file from loadFileRepresentation is deleted
-                let ext = url.pathExtension.isEmpty
-                    ? (forcedType == "video" ? "mp4" : (forcedType == "gif" ? "gif" : "jpg"))
-                    : url.pathExtension
-                let tempCopy = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("lc_wp_pick_\(UUID().uuidString).\(ext)")
-                do {
-                    try FileManager.default.copyItem(at: url, to: tempCopy)
-                    DispatchQueue.main.async {
-                        self.onPicked(tempCopy, forcedType)
-                    }
-                } catch {
-                    DispatchQueue.main.async {
-                        lcShowError(error.localizedDescription)
-                        self.onCancel()
-                    }
-                }
-            }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        do {
+            _ = try LCWallpaperManager.saveWallpaper(from: url)
+        } catch {
+            lcShowError(error.localizedDescription)
         }
     }
 }
 
-// MARK: - Reusable Wallpaper Picker Rows (Customize Sheet & LCSettingsView)
+// MARK: - Reusable Wallpaper Picker Rows (Interface Settings & Customize Sheet)
 
 struct LCWallpaperPickerRows: View {
     @AppStorage("LCiOS18WallpaperType", store: LCUtils.appGroupUserDefault) private var wallpaperType: String = "default"
     @AppStorage("LCiOS18WallpaperFile", store: LCUtils.appGroupUserDefault) private var wallpaperFile: String = ""
-
-    @State private var showPhotoPicker = false
-    @State private var showFilePicker = false
 
     private var currentLabel: String {
         switch wallpaperType {
@@ -1815,68 +1813,30 @@ struct LCWallpaperPickerRows: View {
     }
 
     var body: some View {
-        Group {
-            HStack {
-                Text("Current Wallpaper")
-                Spacer()
-                Text(currentLabel)
-                    .foregroundColor(.secondary)
-            }
-
-            Button {
-                showPhotoPicker = true
-            } label: {
-                Label("Choose from Photos (Video / GIF / Photo)", systemImage: "photo.on.rectangle.angled")
-            }
-
-            Button {
-                showFilePicker = true
-            } label: {
-                Label("Choose from Files (MP4 / MOV / GIF)", systemImage: "folder")
-            }
-
-            if wallpaperType != "default" && !wallpaperFile.isEmpty {
-                Button(role: .destructive) {
-                    LCWallpaperManager.resetToDefault()
-                } label: {
-                    Label("Reset to Default Wallpaper", systemImage: "arrow.counterclockwise")
-                }
-            }
+        HStack {
+            Text("Current Wallpaper")
+            Spacer()
+            Text(currentLabel)
+                .foregroundColor(.secondary)
         }
-        .sheet(isPresented: $showPhotoPicker) {
-            LCPhotoLibraryWallpaperPicker(
-                onPicked: { tempURL, forcedType in
-                    do {
-                        _ = try LCWallpaperManager.saveWallpaper(from: tempURL, forcedType: forcedType)
-                    } catch {
-                        lcShowError(error.localizedDescription)
-                    }
-                    try? FileManager.default.removeItem(at: tempURL)
-                    showPhotoPicker = false
-                },
-                onCancel: {
-                    showPhotoPicker = false
-                }
-            )
-            .ignoresSafeArea()
+
+        Button {
+            LCWallpaperPickerPresenter.shared.presentPhotoPicker()
+        } label: {
+            Label("Choose from Photos (Video / GIF / Photo)", systemImage: "photo.on.rectangle.angled")
         }
-        .fileImporter(
-            isPresented: $showFilePicker,
-            allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie, .gif, .image],
-            allowsMultipleSelection: false
-        ) { result in
-            showFilePicker = false
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    do {
-                        _ = try LCWallpaperManager.saveWallpaper(from: url)
-                    } catch {
-                        lcShowError(error.localizedDescription)
-                    }
-                }
-            case .failure(let error):
-                lcShowError(error.localizedDescription)
+
+        Button {
+            LCWallpaperPickerPresenter.shared.presentFilePicker()
+        } label: {
+            Label("Choose from Files (MP4 / MOV / GIF)", systemImage: "folder")
+        }
+
+        if wallpaperType != "default" && !wallpaperFile.isEmpty {
+            Button(role: .destructive) {
+                LCWallpaperManager.resetToDefault()
+            } label: {
+                Label("Reset to Default Wallpaper", systemImage: "arrow.counterclockwise")
             }
         }
     }

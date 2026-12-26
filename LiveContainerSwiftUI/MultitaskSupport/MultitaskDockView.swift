@@ -286,7 +286,11 @@ class AppInfoProvider {
     
     override init() {
         super.init()
-        keyWindow!.rootViewController!.view.subviews.first!.addSubview(self.windowHostingView)
+        if let rootView = keyWindow?.rootViewController?.view {
+            self.windowHostingView.frame = rootView.bounds
+            rootView.addSubview(self.windowHostingView)
+            rootView.bringSubviewToFront(self.windowHostingView)
+        }
         setupDockView()
         NotificationCenter.default.addObserver(
             self,
@@ -459,6 +463,14 @@ class AppInfoProvider {
             let currentDockWidth = self.dockWidth
             let initialHeight = Constants.initialDockShowHeight
             
+            if let rootView = keyWindow.rootViewController?.view {
+                if self.windowHostingView.superview !== rootView {
+                    self.windowHostingView.frame = rootView.bounds
+                    rootView.addSubview(self.windowHostingView)
+                }
+                rootView.bringSubviewToFront(self.windowHostingView)
+            }
+
             // If not already in view hierarchy, add it
             if hostingController.view.superview == nil {
                 keyWindow.addSubview(hostingController.view)
