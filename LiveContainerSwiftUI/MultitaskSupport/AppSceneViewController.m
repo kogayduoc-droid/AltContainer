@@ -273,6 +273,16 @@
         }
         [self updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             settings.deviceOrientation = UIDevice.currentDevice.orientation;
+            // Rotation lock: report the locked orientation to the guest scene
+            // (raw values match between UIDeviceOrientation and
+            // UIInterfaceOrientation for the four real orientations).
+            NSUserDefaults *lockDefaults = [[NSUserDefaults alloc] initWithSuiteName:[LCSharedUtils appGroupID]] ?: [NSUserDefaults standardUserDefaults];
+            if ([lockDefaults boolForKey:@"LCiOS18RotationLockEnabled"]) {
+                NSInteger lockedOrientation = [lockDefaults integerForKey:@"LCiOS18RotationLockedOrientation"];
+                if (lockedOrientation >= UIDeviceOrientationPortrait && lockedOrientation <= UIDeviceOrientationLandscapeLeft) {
+                    settings.deviceOrientation = (UIDeviceOrientation)lockedOrientation;
+                }
+            }
             settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
             CGRect frame = self.view.frame;
             if(!self.usesHostingControllerAPI) {

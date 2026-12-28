@@ -51,7 +51,7 @@ enum LCUI18n {
         "no_hidden_apps": "No Hidden Apps",
 
         // Interface Settings
-        "interface_home_screen": "Interface & Home Screen",
+        "interface_home_screen": "Advanced",
         "ui_style": "UI Style",
         "ui_style_footer": "Choose between iOS 18 Home Screen or the classic LiveContainer tab interface.",
         "ui_ios18": "iOS 18",
@@ -124,6 +124,9 @@ enum LCUI18n {
         "notifications_section": "In-App Notifications",
         "test_notification": "Send Test Notification",
         "test_stacked_notifications": "Send Stacked Notifications (×3)",
+        "notif_permission_button": "Allow App Message Notifications",
+        "notif_permission_ok": "Allowed. Messages from your installed apps will pop up here while Alt Container is open.",
+        "notif_permission_denied": "Notifications are off. Turn them on in iOS Settings > Alt Container > Notifications to see app messages.",
         "now_label": "now",
         "notif_demo_single_body": "In-app iOS notification banner is working smoothly!",
         "notif_demo_1": "IPA installed and ready to launch.",
@@ -136,7 +139,40 @@ enum LCUI18n {
         "restore_popup": "Exit Fullscreen",
         "open_fullscreen": "Open Fullscreen",
         "close_popup": "Close Pop-up",
-        "open_as_popup_action": "Open as Pop-up"
+        "open_as_popup_action": "Open as Pop-up",
+
+        // Widget Moving, Side Page Navigation & Dock (Hotbar)
+        "move_widget": "Move Widget",
+        "move_up": "Move Up",
+        "move_down": "Move Down",
+        "dock_move_left": "Move Left",
+        "dock_move_right": "Move Right",
+        "dock_move_up": "Move Up",
+        "dock_move_down": "Move Down",
+        "notif_folder_title": "Home Folder Created",
+        "notif_folder_body": "Hold an app over another app in edit mode to stack them into a folder.",
+        "notif_dock_reset_title": "Multitask Dock Reset",
+        "notif_dock_reset_body": "The side dock bar is back at the right edge.",
+        "dock_section": "Dock (Hotbar)",
+        "dock_footer": "The Dock at the bottom works like the iOS Dock and holds up to 4 apps in one row. Long-press any app and choose “Add to Dock”, or pick the apps below.",
+        "add_to_dock": "Add to Dock",
+        "remove_from_dock": "Remove from Dock",
+        "show_quick_bar": "Show Dock Quick Actions",
+        "rotation_lock": "Rotation Lock",
+        "quick_bar_hint": "Drag to move this bar. Double-tap to reset.",
+        "bookmark_app": "Bookmark App",
+        "remove_bookmark": "Remove Bookmark",
+        "bookmark_empty_hint": "Long-press an app -> Bookmark to pin it here.",
+        "dock_full": "Dock is full (4 apps). Remove one first.",
+        "dock_choose_apps": "Apps in Dock",
+
+        // Home Folders (drag app onto app to stack)
+        "folder_name": "Folder",
+        "folder_created": "Folder created. Hold an app over the folder to add it.",
+        "folder_added": "Added to folder",
+        "rename_folder": "Rename Folder",
+        "delete_folder": "Delete Folder",
+        "remove_from_folder": "Remove from Folder",
     ]
 
     private static let viTable: [String: String] = [
@@ -169,7 +205,7 @@ enum LCUI18n {
         "no_hidden_apps": "Không có ứng dụng bị ẩn",
 
         // Interface Settings
-        "interface_home_screen": "Giao diện & Màn hình chính",
+        "interface_home_screen": "Nâng cao",
         "ui_style": "Kiểu giao diện",
         "ui_style_footer": "Chọn giữa Màn hình chính iOS 18 hoặc giao diện Tab cổ điển.",
         "ui_ios18": "iOS 18",
@@ -241,6 +277,9 @@ enum LCUI18n {
         "notifications_section": "Thông báo trong ứng dụng",
         "test_notification": "Thử gửi 1 thông báo",
         "test_stacked_notifications": "Thử gửi 3 thông báo xếp chồng",
+        "notif_permission_button": "Cho phép thông báo tin nhắn của app",
+        "notif_permission_ok": "Đã bật. Tin nhắn từ các app bạn cài sẽ nổi lên ở đây khi Alt Container đang mở.",
+        "notif_permission_denied": "Thông báo đang tắt. Bật tại Cài đặt iOS > Alt Container > Thông báo để thấy tin nhắn của app.",
         "now_label": "vừa xong",
         "notif_demo_single_body": "Hệ thống thông báo kiểu iOS trong app đang hoạt động mượt mà!",
         "notif_demo_1": "Đã cài xong IPA và sẵn sàng khởi chạy.",
@@ -253,7 +292,40 @@ enum LCUI18n {
         "restore_popup": "Thu nhỏ khỏi toàn màn hình",
         "open_fullscreen": "Mở toàn màn hình",
         "close_popup": "Xoá Pop-up",
-        "open_as_popup_action": "Mở dạng Pop-up"
+        "open_as_popup_action": "Mở dạng Pop-up",
+
+        // Widget Moving, Side Page Navigation & Dock (Hotbar)
+        "move_widget": "Di chuyển tiện ích",
+        "move_up": "Di chuyển lên",
+        "move_down": "Di chuyển xuống",
+        "dock_move_left": "Di chuyển sang trái",
+        "dock_move_right": "Di chuyển sang phải",
+        "dock_move_up": "Di chuyển lên",
+        "dock_move_down": "Di chuyển xuống",
+        "notif_folder_title": "Đã tạo thư mục Home",
+        "notif_folder_body": "Giữ một ứng dụng đè lên ứng dụng khác ở chế độ sửa để xếp chúng vào một thư mục.",
+        "notif_dock_reset_title": "Đã đặt lại thanh Multitask",
+        "notif_dock_reset_body": "Thanh dock bên cạnh đã trở về mép phải màn hình.",
+        "dock_section": "Dock (Hotbar)",
+        "dock_footer": "Thanh Dock ở dưới hoạt động như Dock của iOS, chứa tối đa 4 ứng dụng trên một hàng. Nhấn giữ một ứng dụng rồi chọn “Thêm vào Dock”, hoặc chọn ứng dụng ở bên dưới.",
+        "add_to_dock": "Thêm vào Dock",
+        "remove_from_dock": "Xóa khỏi Dock",
+        "show_quick_bar": "Hiện thao tác nhanh trên dock",
+        "rotation_lock": "Khoá xoay màn hình",
+        "quick_bar_hint": "Kéo để di chuyển thanh này. Chạm 2 lần để đặt lại.",
+        "bookmark_app": "Đánh dấu app",
+        "remove_bookmark": "Bỏ đánh dấu app",
+        "bookmark_empty_hint": "Giữ một app -> Đánh dấu để ghim tại đây.",
+        "dock_full": "Dock đã đầy (4 ứng dụng). Hãy xóa bớt một ứng dụng trước.",
+        "dock_choose_apps": "Ứng dụng trong Dock",
+
+        // Home Folders (drag app onto app to stack)
+        "folder_name": "Thư mục",
+        "folder_created": "Đã tạo thư mục. Giữ ứng dụng đè lên thư mục để thêm vào.",
+        "folder_added": "Đã thêm vào thư mục",
+        "rename_folder": "Đổi tên thư mục",
+        "delete_folder": "Xóa thư mục",
+        "remove_from_folder": "Xóa khỏi thư mục",
     ]
 }
 

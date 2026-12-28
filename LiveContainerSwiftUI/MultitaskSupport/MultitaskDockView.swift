@@ -126,8 +126,126 @@ class AppInfoProvider {
 }
 
 // MARK: - MultitaskDockView Manager
+
+extension Notification.Name {
+    /// Quick-action requests posted by the side dock (handled by SpringBoard).
+    static let lcQuickBarAction = Notification.Name("LCQuickBarAction")
+    /// Posted whenever multitask window visibility may have changed.
+    static let lcMultitaskWindowsVisibilityChanged = Notification.Name("LCMultitaskWindowsVisibilityChanged")
+}
+
+/// Device-orientation lock (host scene + AppDelegate mask). When locked, the
+/// host window scene -- and therefore every guest scene following it -- stays
+/// in the orientation captured when the lock was enabled.
+enum LCHostOrientationLock {
+    private static let enabledKey = "LCiOS18RotationLockEnabled"
+    private static let orientationKey = "LCiOS18RotationLockedOrientation"
+    private static var observerToken: NSObjectProtocol?
+    private static var isEnforcing = false
+
+    static var isLocked: Bool {
+        LCUtils.appGroupUserDefault.bool(forKey: enabledKey)
+    }
+
+    /// Orientation captured when the lock was enabled (nil when unlocked).
+    static var lockedOrientation: UIInterfaceOrientation? {
+        guard isLocked else { return nil }
+        return UIInterfaceOrientation(rawValue: LCUtils.appGroupUserDefault.integer(forKey: orientationKey))
+    }
+
+    /// Device orientation matching the locked interface orientation (raw
+    /// values coincide for portrait/portraitUpsideDown/landscapeRight/
+    /// landscapeLeft), for guest-scene settings.
+    static var lockedDeviceOrientation: UIDeviceOrientation? {
+        lockedOrientation.flatMap { UIDeviceOrientation(rawValue: $0.rawValue) }
+    }
+
+    @discardableResult
+    static func toggle() -> Bool {
+        let defaults = LCUtils.appGroupUserDefault
+        if isLocked {
+            defaults.set(false, forKey: enabledKey)
+        } else {
+            let current = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first(where: { $0.keyWindow != nil })?.interfaceOrientation ?? .portrait
+            defaults.set(true, forKey: enabledKey)
+            defaults.set(current.rawValue, forKey: orientationKey)
+        }
+        enforce()
+        return isLocked
+    }
+
+    static var orientationMask: UIInterfaceOrientationMask {
+        guard let orientation = lockedOrientation else {
+            return .allButUpsideDown
+        }
+        switch orientation {
+        case .landscapeLeft: return .landscapeLeft
+        case .landscapeRight: return .landscapeRight
+        case .portraitUpsideDown: return .portraitUpsideDown
+        default: return .portrait
+        }
+    }
+
+    static func apply() {
+        let mask = orientationMask
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            if #available(iOS 16.0, *) {
+                scene.requestGeometryUpdate(UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)) { error in
+                    NSLog("[LC] Rotation lock geometry update failed: %@", error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Make reality match the setting: geometry update on every scene,
+    /// and — while locked — force the reported device orientation back
+    /// to the locked one if the system rotated anyway. The delegate mask
+    /// alone is not honoured reliably (SwiftUI host scene with a custom
+    /// SceneDelegate, plus guest scenes following the physical device
+    /// orientation in their scene settings), so this re-asserts the lock
+    /// on every physical rotation. When unlocked it just releases the
+    /// geometry constraint.
+    static func enforce() {
+        guard let locked = lockedOrientation else {
+            apply()
+            return
+        }
+        guard !isEnforcing else { return }
+        isEnforcing = true
+        defer { isEnforcing = false }
+        apply()
+        let deviceOrientation = UIDevice.current.orientation
+        switch deviceOrientation {
+        case .portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight:
+            if deviceOrientation.rawValue != locked.rawValue {
+                UIDevice.current.setValue(NSNumber(value: locked.rawValue), forKey: "orientation")
+            }
+        default:
+            break
+        }
+    }
+
+    /// Start observing physical rotations and re-assert the lock after
+    /// each one. Also begins device-orientation notifications (nothing
+    /// else in the app does), which the dock's orientation observer
+    /// relies on too.
+    static func install() {
+        guard observerToken == nil else { return }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        observerToken = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            if LCHostOrientationLock.isLocked {
+                LCHostOrientationLock.enforce()
+            }
+        }
+    }
+}
+
 @available(iOS 16.0, *)
-@objc public class MultitaskDockManager: NSObject, ObservableObject {
+@objc public class MultitaskDockManager: NSObject, ObservableObject, UIGestureRecognizerDelegate {
     @objc public static let shared = MultitaskDockManager()
     
     @Published var apps: [DockAppModel] = []
@@ -136,7 +254,15 @@ class AppInfoProvider {
     @Published var isDockHidden: Bool = false
     @Published var settingsChanged: Bool = false
     @Published var activeStateVersion: Int = 0
+    /// Expanded-drawer content: app slider, or the merged quick-actions panel
+    /// (Install IPA / Bookmarks / Sources / Tweaks / Rotation Lock).
+    @Published var dockPanelMode: DockPanelMode = .apps
+    @Published var isActionsBookmarksExpanded: Bool = false
 
+    enum DockPanelMode: Equatable {
+        case apps
+        case actions
+    }
     @objc public var windowHostingView = VirtualWindowsHostView()
     internal var hostingController: UIHostingController<AnyView>?
 
@@ -146,13 +272,14 @@ class AppInfoProvider {
         static let minAdaptiveDockWidth: CGFloat = 50.0
         static let minAdaptiveIconSize: CGFloat = 10.0
         static let maxIconSize: CGFloat = 100.0
-        static let minCollapsedHeight: CGFloat = 180.0
+        static let minCollapsedHeight: CGFloat = 120.0
         static let collapsedBarWidth: CGFloat = 48.0
-        static let expandedBarHeight: CGFloat = 78.0
+        static let expandedBarHeight: CGFloat = 66.0
+        static let expandedBarWidth: CGFloat = 84.0
         static let expandedHorizontalMargin: CGFloat = 14.0
         static let minCollapsedButtonSize: CGFloat = 44.0
         static let maxCollapsedButtonSize: CGFloat = 80.0
-        static let initialDockShowHeight: CGFloat = 180.0
+        static let initialDockShowHeight: CGFloat = 118.0
 
         // MARK: - Margins & Padding
         static let adaptiveWidthVerticalMargin: CGFloat = 20.0
@@ -185,11 +312,11 @@ class AppInfoProvider {
     }
 
     public var dockWidth: CGFloat {
-        let screenWidth = keyWindow?.bounds.width ?? 390
         if isCollapsed {
             return Constants.collapsedBarWidth
         } else {
-            return min(screenWidth - Constants.expandedHorizontalMargin * 2, 540)
+            // Expanded drawer is vertical (along the right edge) now.
+            return Constants.expandedBarWidth
         }
     }
 
@@ -271,30 +398,163 @@ class AppInfoProvider {
     public func refreshActiveStates() {
         DispatchQueue.main.async {
             self.activeStateVersion &+= 1
+            NotificationCenter.default.post(name: .lcMultitaskWindowsVisibilityChanged, object: nil)
         }
     }
 
     private func calculateSideBarFrame() -> CGRect {
-        let screenBounds = keyWindow?.bounds ?? UIScreen.main.bounds
-        let safeRight = self.safeAreaInsets.right
+        let bounds = keyWindow?.bounds ?? UIScreen.main.bounds
+        // Back on the right edge (like before): the pill keeps its
+        // vertically dragged position (persisted), defaulting to mid-edge.
+        let centerY = storedDockCenterY(in: bounds) ?? defaultDockCenter(in: bounds).y
+        return frameForCenterY(centerY, in: bounds)
+    }
+
+    // MARK: - Movable dock position (vertical only, along the right edge)
+
+    private func storedDockCenterY(in bounds: CGRect) -> CGFloat? {
+        let defaults = LCUtils.appGroupUserDefault
+        guard defaults.bool(forKey: "LCMultitaskDockCustomCenter") else { return nil }
+        return CGFloat(defaults.double(forKey: "LCMultitaskDockCenterY")) * bounds.height
+    }
+
+    private func defaultDockCenter(in bounds: CGRect) -> CGPoint {
+        let safeRight = safeAreaInsets.right
         if isCollapsed {
             let w = Constants.collapsedBarWidth
-            let h = Constants.minCollapsedHeight
-            let x = screenBounds.width - max(safeRight, 2) - w
-            let y = (screenBounds.height - h) / 2
-            return CGRect(x: x, y: y, width: w, height: h)
+            return CGPoint(x: bounds.width - max(safeRight, 2) - w / 2, y: bounds.height / 2)
         } else {
             let margin = max(Constants.expandedHorizontalMargin, safeRight + 6)
-            let w = min(screenBounds.width - margin * 2, 540)
-            let h = Constants.expandedBarHeight
-            let x = screenBounds.width - margin - w
-            let y = (screenBounds.height - h) / 2
-            return CGRect(x: x, y: y, width: w, height: h)
+            let w = Constants.expandedBarWidth
+            return CGPoint(x: bounds.width - margin - w / 2, y: bounds.height / 2)
         }
+    }
+
+    /// Frame along the right edge, vertically centred on `centerY`
+    /// (the pill's stored/dragged position) and clamped on screen.
+    /// Collapsed: the slim pill hitbox. Expanded: the vertical drawer.
+    private func frameForCenterY(_ centerY: CGFloat, in bounds: CGRect) -> CGRect {
+        let safeRight = safeAreaInsets.right
+        if isCollapsed {
+            let size = CGSize(width: Constants.collapsedBarWidth, height: Constants.minCollapsedHeight)
+            let x = bounds.width - max(safeRight, 2) - size.width
+            let y = min(max(centerY - size.height / 2, 2), max(2, bounds.height - size.height - 2))
+            return CGRect(x: x, y: y, width: size.width, height: size.height)
+        }
+        // Expanded drawer is vertical along the right edge, centred on
+        // the pill's centreY. Portrait: ~62% of the screen height
+        // (capped). Landscape: the screen height is small, so use ~92%
+        // — at 62% the fixed controls (segment, buttons, gear, grip)
+        // would squeeze the app list's scroll area to zero height and
+        // the apps would disappear.
+        let drawerHeight: CGFloat = bounds.height < bounds.width
+            ? min(bounds.height * 0.92, 560)
+            : min(bounds.height * 0.62, 560)
+        let size = CGSize(width: Constants.expandedBarWidth, height: drawerHeight)
+        let margin: CGFloat = 10
+        let x = bounds.width - max(safeRight, margin) - size.width - margin
+        let y = min(max(centerY - size.height / 2, 2), max(2, bounds.height - size.height - 2))
+        return CGRect(x: max(margin, x), y: y, width: size.width, height: size.height)
+    }
+
+    /// Current on-screen center of the dock (live value while dragging).
+    func currentDockCenter() -> CGPoint {
+        if let hostingController = hostingController {
+            return hostingController.view.center
+        }
+        let frame = calculateSideBarFrame()
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    // MARK: - Live drag (transform-only while dragging so SwiftUI does not
+    // re-layout on every move event; the real frame is committed on end)
+
+    private var liveDragStartFrame: CGRect?
+    var liveDragStartCenter: CGPoint?
+
+    func beginLiveDockDrag() {
+        guard let hostingController = hostingController, let keyWindow = keyWindow, liveDragStartFrame == nil else { return }
+        liveDragStartFrame = hostingController.view.frame
+        keyWindow.bringSubviewToFront(hostingController.view)
+    }
+
+    func updateLiveDockDrag(toCenterY centerY: CGFloat) {
+        guard let hostingController = hostingController, let keyWindow = keyWindow, let start = liveDragStartFrame else { return }
+        let target = frameForCenterY(centerY, in: keyWindow.bounds)
+        hostingController.view.transform = CGAffineTransform(translationX: 0, y: target.origin.y - start.origin.y)
+    }
+
+    func endLiveDockDrag(toCenterY centerY: CGFloat) {
+        guard let hostingController = hostingController, let keyWindow = keyWindow, liveDragStartFrame != nil else { return }
+        let target = frameForCenterY(centerY, in: keyWindow.bounds)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hostingController.view.transform = .identity
+        hostingController.view.frame = target
+        CATransaction.commit()
+        liveDragStartFrame = nil
+    }
+
+    /// Drop any in-flight live drag (expand/collapse or rotation mid-drag).
+    private func cancelLiveDockDrag() {
+        guard liveDragStartFrame != nil else { return }
+        hostingController?.view.transform = .identity
+        liveDragStartFrame = nil
+        liveDragStartCenter = nil
+    }
+
+    /// Persist a dragged vertical position (as a fraction of screen height,
+    /// rotation-safe). X stays anchored to the right edge.
+    func persistDockCenterY(_ centerY: CGFloat) {
+        guard let keyWindow = keyWindow, keyWindow.bounds.height > 0 else { return }
+        let defaults = LCUtils.appGroupUserDefault
+        defaults.set(true, forKey: "LCMultitaskDockCustomCenter")
+        defaults.set(Double(centerY / keyWindow.bounds.height), forKey: "LCMultitaskDockCenterY")
+    }
+
+
+    /// Forget the custom position and return to the default right-edge anchor.
+    func resetDockPosition() {
+        LCUtils.appGroupUserDefault.set(false, forKey: "LCMultitaskDockCustomCenter")
+        lcNotify(
+            title: lcUI("notif_dock_reset_title"),
+            body: lcUI("notif_dock_reset_body"),
+            systemIcon: "macwindow.on.rectangle",
+            accent: .blue
+        )
+        updateDockFrame()
+    }
+
+    // MARK: - Tap outside the expanded drawer to collapse it
+
+    private var outsideTapGesture: UITapGestureRecognizer?
+
+    private func installOutsideTapGestureIfNeeded() {
+        guard outsideTapGesture == nil, let window = keyWindow else { return }
+        let gesture = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap))
+        gesture.delegate = self
+        gesture.cancelsTouchesInView = false
+        window.addGestureRecognizer(gesture)
+        outsideTapGesture = gesture
+    }
+
+    @objc private func handleOutsideTap() {
+        if isVisible && !isCollapsed {
+            setDockCollapsed(true)
+        }
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard isVisible, !isCollapsed, let hostView = hostingController?.view, let window = keyWindow else { return false }
+        return !hostView.frame.contains(touch.location(in: window))
     }
 
     private func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController else { return }
+        // While the pill is being dragged, the transform-driven live drag
+        // owns the frame: resetting/animating it here (UserDefaults or
+        // rotation observers fire often) is what made dragging jitter.
+        guard liveDragStartFrame == nil else { return }
         let newFrame = calculateSideBarFrame()
         applyNewFrame(newFrame, for: hostingController, animated: animated)
         if let keyWindow = self.keyWindow {
@@ -369,6 +629,7 @@ class AppInfoProvider {
             }
             
             hostingController.view.frame = self.calculateSideBarFrame()
+            self.installOutsideTapGestureIfNeeded()
             keyWindow.bringSubviewToFront(hostingController.view)
             self.refreshActiveStates()
             
@@ -677,6 +938,25 @@ class AppInfoProvider {
         return false
     }
 
+    /// Whether any multitask popup window is currently visible on screen.
+    func hasAnyVisibleWindow() -> Bool {
+        for app in self.apps {
+            if let view = app.view, !view.isHidden, view.alpha > 0.1 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Post a quick action for SpringBoard to handle (drawer actions panel).
+    func postQuickAction(_ action: String, appKey: String? = nil) {
+        var info: [AnyHashable: Any] = ["action": action]
+        if let appKey = appKey {
+            info["appKey"] = appKey
+        }
+        NotificationCenter.default.post(name: .lcQuickBarAction, object: nil, userInfo: info)
+    }
+
     /// Restores a maximized pop-up back to floating window (bringing back its headbar),
     /// or minimizes the frontmost active pop-up if none is maximized.
     func restoreOrMinimizeFrontWindow() {
@@ -732,6 +1012,9 @@ class AppInfoProvider {
         DispatchQueue.main.async {
             guard self.isCollapsed != collapsed else { return }
             self.isCollapsed = collapsed
+            if collapsed {
+                self.isActionsBookmarksExpanded = false
+            }
             self.refreshActiveStates()
             self.updateDockFrame()
             self.notifyDockCollapseChanged()
@@ -787,6 +1070,13 @@ public struct MultitaskDockSwiftView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
     @ObservedObject private var sharedModel = DataManager.shared.model
     @ObservedObject private var sortManager = LCAppSortManager.shared
+    @ObservedObject private var bookmarkStore = LCBookmarkStore.shared
+    @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var showQuickActions: Bool = true
+    @State private var rotationLocked: Bool = LCHostOrientationLock.isLocked
+    /// Collapsed corner handle: bright while recently touched, dimmed
+    /// (but still visible) when idle.
+    @State private var handleLit = true
+    @State private var handleDimWork: DispatchWorkItem?
 
     enum AppRunState {
         case active      // Open & visible on screen -> green dot
@@ -873,65 +1163,213 @@ public struct MultitaskDockSwiftView: View {
             if dockManager.isCollapsed {
                 collapsedSideHandleBar
             } else {
-                expandedHorizontalDrawerBar
+                expandedVerticalDrawerBar
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
-        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: dockManager.isCollapsed)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: dockManager.isCollapsed)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dockManager.apps.count)
+        .onAppear { rotationLocked = LCHostOrientationLock.isLocked }
     }
 
-    /// Fixed vertical pill bar on the right edge (compact 4.5x54 visual pill with large 48x180 invisible touch hitbox).
-    /// Swipe left or tap to elongate into the full all-apps drawer.
+    /// Dim the collapsed handle after a short idle period (it stays
+    /// faintly visible so its position is still discoverable).
+    private func scheduleHandleDim() {
+        handleDimWork?.cancel()
+        let work = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.6)) {
+                handleLit = false
+            }
+        }
+        handleDimWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+    }
+
+    private func lightHandle() {
+        handleDimWork?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) {
+            handleLit = true
+        }
+        scheduleHandleDim()
+    }
+
+    /// Slim vertical pill on the right edge (visual capsule 4.5x54 in a
+    /// modest 48x120 hitbox), like before — NOT stuck in the corner.
+    /// Rules: tap does NOT open it (only a swipe/flick left into the
+    /// screen opens the vertical drawer); dragging vertically slides it
+    /// along the edge (transform-only live drag, so it stays smooth);
+    /// long-press resets its position. Untouched, it fades to a faint
+    /// sliver but stays visible; touching it lights it back up.
     private var collapsedSideHandleBar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             Capsule()
-                .fill(Color.white.opacity(0.88))
+                .fill(Color.white.opacity(handleLit ? 0.92 : 0.35))
                 .frame(width: 4.5, height: 54)
-                .shadow(color: .black.opacity(0.45), radius: 3, x: -1, y: 0)
+                .shadow(color: .black.opacity(handleLit ? 0.45 : 0.2), radius: 3, x: -1, y: 0)
                 .padding(.trailing, 5)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.white.opacity(0.001))
         .contentShape(Rectangle())
-        .onTapGesture {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            dockManager.setDockCollapsed(false)
+        .animation(.easeOut(duration: 0.45), value: handleLit)
+        .onLongPressGesture(minimumDuration: 0.5) {
+            dockManager.resetDockPosition()
         }
         .gesture(
-            DragGesture(minimumDistance: 4)
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !handleLit {
+                        lightHandle()
+                    }
+                    let t = value.translation
+                    // Begin the slide only for clearly vertical movement,
+                    // so a leftward flick stays a pure swipe-to-open.
+                    if dockManager.liveDragStartCenter == nil,
+                       abs(t.height) > 4 && abs(t.height) >= abs(t.width) {
+                        dockManager.beginLiveDockDrag()
+                        dockManager.liveDragStartCenter = dockManager.currentDockCenter()
+                    }
+                    if let start = dockManager.liveDragStartCenter {
+                        // Transform-only update: no SwiftUI re-layout per
+                        // move event, so the slide stays smooth.
+                        dockManager.updateLiveDockDrag(toCenterY: start.y + t.height)
+                    }
+                }
                 .onEnded { value in
-                    if value.translation.width < -6 {
+                    lightHandle()
+                    let t = value.translation
+                    let start = dockManager.liveDragStartCenter
+                    dockManager.liveDragStartCenter = nil
+                    if let start = start {
+                        dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
+                        dockManager.persistDockCenterY(start.y + t.height)
+                    }
+                    // Flick/swipe left into the screen: open. A tap (or
+                    // tiny movement) deliberately does nothing.
+                    if t.width < -36 && abs(t.height) < 30 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(false)
                     }
                 }
         )
+        .onAppear { scheduleHandleDim() }
     }
 
-    /// Elongated horizontal frosted-glass drawer: scrollable list of ALL apps (active/minimized/stopped)
-    /// + Minimize/Restore button + Close All button + side collapse handle pinned at the right end.
-    private var expandedHorizontalDrawerBar: some View {
+    /// Vertical drawer along the right edge, centred on the pill's
+    /// centreY: segment toggle, scrollable list of ALL apps
+    /// (active/minimized/stopped) with Minimize/Restore + Close All
+    /// controls, Settings gear, grip handle. Tapping outside collapses
+    /// it (window-level outside-tap in the manager); the grip tap and
+    /// swipe-right also collapse.
+    private var expandedVerticalDrawerBar: some View {
         let isMaxVisible = dockManager.hasMaximizedVisibleWindow()
-        return HStack(spacing: 8) {
-            // Scrollable list of ALL apps (both running and not running)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+        return VStack(spacing: 8) {
+            if showQuickActions {
+                panelSegmentToggle
+            }
+
+            if dockManager.dockPanelMode == .actions && showQuickActions {
+                actionsPanel
+            } else {
+                appsStrip(isMaxVisible: isMaxVisible)
+            }
+
+            gearButton
+
+            // Horizontal collapse handle at the bottom (tap or swipe right to collapse)
+            Capsule()
+                .fill(Color.white.opacity(0.45))
+                .frame(width: 28, height: 4.5)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    dockManager.setDockCollapsed(true)
+                }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Solid (non-material) background: a backdrop blur/glass over an
+        // animating guest surface is re-rendered every frame and halves FPS.
+        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.26), lineWidth: 0.6)
+        }
+        .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .onEnded { value in
+                    // Swipe right collapses back to the fixed pill.
+                    if value.translation.width > 90 && abs(value.translation.height) < 30 {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        dockManager.setDockCollapsed(true)
+                    }
+                }
+        )
+    }
+
+    /// Two-segment switch between the app slider and the quick-actions panel.
+    private var panelSegmentToggle: some View {
+        VStack(spacing: 2) {
+            segmentButton(icon: "square.grid.2x2.fill", selected: dockManager.dockPanelMode == .apps) {
+                dockManager.dockPanelMode = .apps
+            }
+            segmentButton(icon: "slider.horizontal.3", selected: dockManager.dockPanelMode == .actions) {
+                dockManager.dockPanelMode = .actions
+            }
+        }
+        .padding(2)
+        .background(Color.white.opacity(0.14), in: Capsule())
+    }
+
+    private func segmentButton(icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                action()
+            }
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(selected ? .black : .white)
+                    .frame(width: 24, height: 32)
+                .background(selected ? Color.white : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Compact scrollable list of ALL apps (active/minimized/stopped) with the
+    /// fixed Minimize/Restore and Close All controls. Tapping the strip
+    /// background switches to the quick-actions panel.
+    private func appsStrip(isMaxVisible: Bool) -> some View {
+        VStack(spacing: 8) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 9) {
                     ForEach(drawerEntries) { entry in
                         DrawerAppItemView(entry: entry)
                     }
                 }
-                .padding(.horizontal, 4)
                 .padding(.vertical, 4)
+                .padding(.horizontal, 2)
             }
             .id(dockManager.activeStateVersion)
+            .onTapGesture {
+                if showQuickActions {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        dockManager.dockPanelMode = .actions
+                    }
+                }
+            }
 
             // Fixed divider separating scrollable apps from pinned trailing controls
             Rectangle()
                 .fill(Color.white.opacity(0.22))
-                .frame(width: 1, height: 36)
+                .frame(width: 30, height: 1)
 
             // Minimize / Restore from Fullscreen button
             Button {
@@ -940,11 +1378,11 @@ public struct MultitaskDockSwiftView: View {
                 dockManager.setDockCollapsed(true)
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(Color(red: 10/255, green: 132/255, blue: 1.0).opacity(0.88))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 38, height: 38)
                     Image(systemName: isMaxVisible ? "arrow.down.right.and.arrow.up.left" : "minus.rectangle")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.white)
                 }
                 .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
@@ -953,11 +1391,11 @@ public struct MultitaskDockSwiftView: View {
 
             // Fixed "Close / Minimize All Pop-ups" button (1 tap = minimize all, 2 taps = close/delete all)
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(Color(red: 1.0, green: 59/255, blue: 48/255).opacity(0.88))
-                    .frame(width: 44, height: 44)
+                    .frame(width: 38, height: 38)
                 Image(systemName: "xmark.rectangle.portrait")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.white)
             }
             .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
@@ -972,45 +1410,147 @@ public struct MultitaskDockSwiftView: View {
                 dockManager.minimizeAllWindows()
                 dockManager.setDockCollapsed(true)
             }
-
-            // Vertical collapse handle at the right edge (tap or swipe right to collapse)
-            Capsule()
-                .fill(Color.white.opacity(0.45))
-                .frame(width: 4.5, height: 34)
-                .padding(.horizontal, 3)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    dockManager.setDockCollapsed(true)
-                }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier { content in
-            if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-                content.glassEffect(.regular, in: .rect(cornerRadius: 24))
+    }
+
+    /// Quick-actions panel (formerly the left quick bar): Install IPA,
+    /// Bookmarks tray, Sources, Tweaks, Rotation Lock.
+    private var actionsPanel: some View {
+        Group {
+            if dockManager.isActionsBookmarksExpanded {
+                bookmarksTray
             } else {
-                content
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.26), lineWidth: 0.6)
+                VStack(spacing: 8) {
+                    actionButton(symbol: "doc.badge.plus", colors: [Color(red: 56/255, green: 189/255, blue: 248/255), Color(red: 0/255, green: 122/255, blue: 255/255)]) {
+                        dockManager.postQuickAction("installIPA")
                     }
+                    actionButton(symbol: "bookmark", colors: [Color(red: 255/255, green: 204/255, blue: 0/255), Color(red: 255/255, green: 149/255, blue: 0/255)]) {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            dockManager.isActionsBookmarksExpanded = true
+                        }
+                    }
+                    actionButton(symbol: "books.vertical.fill", colors: [Color(red: 99/255, green: 102/255, blue: 241/255), Color(red: 79/255, green: 70/255, blue: 229/255)]) {
+                        dockManager.postQuickAction("sources")
+                    }
+                    actionButton(symbol: "wrench.and.screwdriver.fill", colors: [Color(red: 48/255, green: 209/255, blue: 88/255), Color(red: 28/255, green: 170/255, blue: 90/255)]) {
+                        dockManager.postQuickAction("tweaks")
+                    }
+                    rotationLockButton
+                }
             }
         }
-        .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onEnded { value in
-                    if value.translation.width > 18 {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        dockManager.setDockCollapsed(true)
+        .onTapGesture {
+            if dockManager.isActionsBookmarksExpanded {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    dockManager.isActionsBookmarksExpanded = false
+                }
+            }
+        }
+    }
+
+    private var bookmarksTray: some View {
+        let bookmarkedApps = bookmarkStore.resolvedApps(from: LCAppSortManager.shared.sortedApps)
+        return VStack(spacing: 8) {
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    dockManager.isActionsBookmarksExpanded = false
+                }
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 9) {
+                    if bookmarkedApps.isEmpty {
+                        Text(lcUI("bookmark_empty_hint"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.white.opacity(0.75))
+                    } else {
+                        ForEach(bookmarkedApps, id: \.self) { app in
+                            Button {
+                                dockManager.postQuickAction("launchApp", appKey: lcHomeAppKey(app))
+                                dockManager.setDockCollapsed(true)
+                            } label: {
+                                bookmarkIcon(app)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    bookmarkStore.remove(app)
+                                } label: {
+                                    Label(lcUI("remove_bookmark"), systemImage: "bookmark.slash")
+                                }
+                            }
+                        }
                     }
                 }
-        )
+                .padding(.horizontal, 2)
+            }
+        }
     }
-    
+
+    @ViewBuilder
+    private func bookmarkIcon(_ app: LCAppModel) -> some View {
+        if let uiImg = app.appInfo.iconIsDarkIcon(false) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 38, height: 38)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 30/255, green: 41/255, blue: 59/255), Color(red: 15/255, green: 23/255, blue: 42/255)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Text(String((app.appInfo.displayName() ?? app.displayName).prefix(2)).uppercased())
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            .frame(width: 38, height: 38)
+        }
+    }
+
+    /// Settings gear: opens the app Settings sheet (via SpringBoard).
+    private var gearButton: some View {
+        actionButton(symbol: "gearshape.fill", colors: [Color(red: 199/255, green: 199/255, blue: 204/255), Color(red: 99/255, green: 99/255, blue: 102/255)]) {
+            dockManager.postQuickAction("settings")
+        }
+    }
+
+    /// Rotation-lock toggle: locks the host (and guest) orientation to the
+    /// current one; tap again to unlock.
+    private var rotationLockButton: some View {
+        let locked = rotationLocked
+        return actionButton(symbol: locked ? "lock.fill" : "lock.open.fill",
+                            colors: locked
+                                ? [Color(red: 251/255, green: 191/255, blue: 36/255), Color(red: 217/255, green: 119/255, blue: 6/255)]
+                                : [Color(red: 148/255, green: 163/255, blue: 184/255), Color(red: 100/255, green: 116/255, blue: 139/255)]) {
+            rotationLocked = LCHostOrientationLock.toggle()
+        }
+    }
+
+    private func actionButton(symbol: String, colors: [Color], action: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .frame(width: 40, height: 40)
+            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
     public init() {}
 }
 
@@ -1018,10 +1558,9 @@ public struct MultitaskDockSwiftView: View {
 struct DrawerAppItemView: View {
     let entry: MultitaskDockSwiftView.DrawerEntry
     @EnvironmentObject var dockManager: MultitaskDockManager
-    @AppStorage("LCiOS18IconStyle", store: LCUtils.appGroupUserDefault) private var iconStyle: String = "light"
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
 
-    private let iconSize: CGFloat = 46
+    private let iconSize: CGFloat = 36
 
     private var dotColor: Color? {
         switch entry.state {
@@ -1042,13 +1581,13 @@ struct DrawerAppItemView: View {
             if let dotColor {
                 Circle()
                     .fill(dotColor)
-                    .frame(width: 11, height: 11)
+                    .frame(width: 9, height: 9)
                     .overlay {
                         Circle()
                             .strokeBorder(Color.black.opacity(0.65), lineWidth: 1.5)
                     }
                     .shadow(color: dotColor.opacity(0.75), radius: 3)
-                    .offset(x: 3, y: -3)
+                    .offset(x: 2, y: -2)
             }
         }
         .contentShape(Rectangle())
@@ -1147,7 +1686,7 @@ struct DrawerAppItemView: View {
 
     @ViewBuilder
     private var iconImage: some View {
-        let useDark = (iconStyle == "dark") || darkModeIcon
+        let useDark = darkModeIcon // icon-shape styles removed: always default artwork
         if let uiImg = entry.appInfo?.iconIsDarkIcon(useDark) {
             Image(uiImage: uiImg)
                 .resizable()
@@ -1244,7 +1783,7 @@ struct AppIconView: View {
                                 .strokeBorder(Color.black.opacity(0.65), lineWidth: 1.5)
                         }
                         .shadow(color: activeDotColor.opacity(0.7), radius: 3)
-                        .offset(x: 3, y: -3)
+                        .offset(x: 2, y: -2)
                 }
             }
         }

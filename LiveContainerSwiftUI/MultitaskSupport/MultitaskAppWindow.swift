@@ -75,7 +75,7 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
                 let defaultInsets = vc.view.window?.safeAreaInsets ?? .zero
                 settings.peripheryInsets = defaultInsets
                 settings.safeAreaInsetsPortrait = defaultInsets
-                settings.deviceOrientation = UIDevice.current.orientation
+                settings.deviceOrientation = LCHostOrientationLock.lockedDeviceOrientation ?? UIDevice.current.orientation
                 settings.setInterfaceOrientation(UIApplication.shared.statusBarOrientation)
                 if(settings.interfaceOrientation().isLandscape) {
                     settings.setFrame(CGRect(x: 0, y: 0, width: vc.view.frame.size.height, height: vc.view.frame.size.width))

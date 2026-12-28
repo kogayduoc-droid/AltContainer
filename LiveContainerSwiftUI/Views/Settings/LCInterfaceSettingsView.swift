@@ -13,17 +13,19 @@ import UIKit
 struct LCInterfaceSettingsView: View {
     @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) private var uiStyle: String = "ios18"
     @AppStorage("LCiOS18Theme", store: LCUtils.appGroupUserDefault) private var ios18Theme: String = "system"
-    @AppStorage("LCiOS18IconStyle", store: LCUtils.appGroupUserDefault) private var ios18IconStyle: String = "light"
     @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) private var ios18Accent: String = "cobalt"
-    @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var ios18LargeIcons: Bool = false
     @AppStorage("LCiOS18DimWallpaper", store: LCUtils.appGroupUserDefault) private var ios18DimWallpaper: Bool = false
     @AppStorage("LCiOS18ShowSearchBar", store: LCUtils.appGroupUserDefault) private var ios18ShowSearchBar: Bool = true
     @AppStorage("LCiOS18OpenAsPopup", store: LCUtils.appGroupUserDefault) private var ios18OpenAsPopup: Bool = false
     @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) private var ios18AskContainerOnLaunch: Bool = true
     @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var ios18WidgetScale: Double = 1.0
+    @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var ios18ShowQuickBar: Bool = true
+    @AppStorage("LCiOS18RotationLockEnabled", store: LCUtils.appGroupUserDefault) private var ios18RotationLock: Bool = false
+
+    @ObservedObject private var sortManager = LCAppSortManager.shared
+    @ObservedObject private var dockStore = LCDockStore.shared
 
     @Environment(\.colorScheme) private var systemColorScheme
-    @State private var currentAppIcon: String? = UIApplication.shared.alternateIconName
 
     private var previewIsDark: Bool {
         switch ios18Theme {
@@ -69,27 +71,6 @@ struct LCInterfaceSettingsView: View {
                 Text(lcUI("ui_style_footer"))
             }
 
-            Section(lcUI("app_icon")) {
-                HStack(spacing: 14) {
-                    appIconOptionCard(
-                        title: lcUI("icon_default"),
-                        previewAsset: "LCAppIconPreviewDefault",
-                        iconName: nil
-                    )
-                    appIconOptionCard(
-                        title: lcUI("icon_gold"),
-                        previewAsset: "LCAppIconPreviewGold",
-                        iconName: "AppIconGold"
-                    )
-                    appIconOptionCard(
-                        title: lcUI("icon_glass"),
-                        previewAsset: "LCAppIconPreviewGlass",
-                        iconName: "AppIconGlass"
-                    )
-                }
-                .padding(.vertical, 8)
-            }
-
             if uiStyle != "classic" {
                 Section(lcUI("appearance")) {
                     HStack {
@@ -99,18 +80,6 @@ struct LCInterfaceSettingsView: View {
                             Text(lcUI("theme_light")).tag("light")
                             Text(lcUI("theme_dark")).tag("dark")
                             Text(lcUI("theme_auto")).tag("system")
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 205)
-                    }
-
-                    HStack {
-                        Text(lcUI("ios18_icons"))
-                        Spacer()
-                        Picker(lcUI("ios18_icons"), selection: $ios18IconStyle) {
-                            Text(lcUI("theme_light")).tag("light")
-                            Text(lcUI("theme_dark")).tag("dark")
-                            Text(lcUI("icons_tinted")).tag("tinted")
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 205)
@@ -142,9 +111,17 @@ struct LCInterfaceSettingsView: View {
                 }
 
                 Section(lcUI("home_screen")) {
-                    Toggle(lcUI("large_icons"), isOn: $ios18LargeIcons)
                     Toggle(lcUI("dim_wallpaper"), isOn: $ios18DimWallpaper)
                     Toggle(lcUI("show_search_pill"), isOn: $ios18ShowSearchBar)
+                    Toggle(lcUI("show_quick_bar"), isOn: $ios18ShowQuickBar)
+                    Toggle(lcUI("rotation_lock"), isOn: $ios18RotationLock)
+                        .onChange(of: ios18RotationLock) { enabled in
+                            if enabled {
+                                let current = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.interfaceOrientation ?? .portrait
+                                LCUtils.appGroupUserDefault.set(current.rawValue, forKey: "LCiOS18RotationLockedOrientation")
+                            }
+                            LCHostOrientationLock.enforce()
+                        }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(lcUI("widget_scale"))
@@ -164,6 +141,42 @@ struct LCInterfaceSettingsView: View {
                 Section(lcUI("wallpaper_section")) {
                     LCWallpaperPickerRows()
                 }
+
+                // Dock (Hotbar): pick up to 4 apps shown in the iOS-style bottom Dock.
+                Section(header: Text(lcUI("dock_section")), footer: Text(lcUI("dock_footer"))) {
+                    if sortManager.sortedApps.isEmpty {
+                        Text(lcUI("no_apps_found"))
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(sortManager.sortedApps, id: \.self) { app in
+                            let inDock = dockStore.contains(app, in: sortManager.sortedApps)
+                            let dockCount = dockStore.dockApps(from: sortManager.sortedApps).count
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                if inDock {
+                                    dockStore.remove(app, from: sortManager.sortedApps)
+                                } else if dockCount < LCDockStore.maxDockApps {
+                                    dockStore.add(app, from: sortManager.sortedApps)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    LCAppRowIconView(model: app)
+                                    Text(app.appInfo.displayName() ?? app.displayName)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Image(systemName: inDock ? "checkmark.circle.fill" : "circle")
+                                        .foregroundColor(inDock ? Color.accentColor : Color.secondary.opacity(0.45))
+                                        .font(.system(size: 18))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!inDock && dockCount >= LCDockStore.maxDockApps)
+                        }
+                    }
+                }
+
             }
 
             Section(lcUI("notifications_section")) {
@@ -178,65 +191,25 @@ struct LCInterfaceSettingsView: View {
                 } label: {
                     Label(lcUI("test_stacked_notifications"), systemImage: "bell.and.waves.left.and.right.fill")
                 }
+
+                Button {
+                    LCAppNotificationDelegate.shared.requestPermission { granted in
+                        lcNotify(
+                            title: "Alt Container",
+                            body: lcUI(granted ? "notif_permission_ok" : "notif_permission_denied"),
+                            systemIcon: granted ? "bell.badge.fill" : "bell.slash.fill",
+                            accent: granted ? .blue : .red
+                        )
+                    }
+                } label: {
+                    Label(lcUI("notif_permission_button"), systemImage: "bell.badge")
+                }
             }
         }
         .navigationTitle(lcUI("interface_home_screen"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if uiStyle == "game" { uiStyle = "ios18" }
-            currentAppIcon = UIApplication.shared.alternateIconName
-        }
-    }
-
-    private func appIconOptionCard(title: String, previewAsset: String, iconName: String?) -> some View {
-        let isSelected = currentAppIcon == iconName
-        return Button {
-            selectAppIcon(iconName)
-        } label: {
-            VStack(spacing: 8) {
-                Image(previewAsset)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? previewAccent : Color.primary.opacity(0.14),
-                                lineWidth: isSelected ? 2.5 : 0.8
-                            )
-                    }
-                    .shadow(color: Color.black.opacity(isSelected ? 0.25 : 0.1), radius: isSelected ? 8 : 3, y: 3)
-
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.primary)
-                    .lineLimit(1)
-
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundColor(isSelected ? previewAccent : Color.secondary.opacity(0.45))
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func selectAppIcon(_ iconName: String?) {
-        guard UIApplication.shared.supportsAlternateIcons else { return }
-        guard currentAppIcon != iconName else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        UIApplication.shared.setAlternateIconName(iconName) { error in
-            DispatchQueue.main.async {
-                if let error {
-                    lcShowError(error.localizedDescription)
-                } else {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
-                        currentAppIcon = UIApplication.shared.alternateIconName
-                    }
-                }
-            }
         }
     }
 
@@ -301,9 +274,9 @@ struct LCInterfaceSettingsView: View {
             .green, .teal, .indigo, .red,
             .cyan, .mint, .yellow, .blue
         ]
-        let cols = ios18LargeIcons ? 3 : 4
-        let count = ios18LargeIcons ? 9 : 12
-        let gridCols = Array(repeating: GridItem(.flexible(), spacing: ios18LargeIcons ? 7 : 5), count: cols)
+        let cols = 4
+        let count = 12
+        let gridCols = Array(repeating: GridItem(.flexible(), spacing: 5), count: cols)
 
         return ZStack {
             GeometryReader { geo in
@@ -324,11 +297,11 @@ struct LCInterfaceSettingsView: View {
                     .padding(.top, 7)
 
                 // Mini icon grid
-                LazyVGrid(columns: gridCols, spacing: ios18LargeIcons ? 8 : 6) {
+                LazyVGrid(columns: gridCols, spacing: 6) {
                     ForEach(0..<count, id: \.self) { idx in
                         VStack(spacing: 2.5) {
-                            miniIcon(color: iconColors[idx % iconColors.count], size: ios18LargeIcons ? 22 : 17)
-                            if !ios18LargeIcons {
+                            miniIcon(color: iconColors[idx % iconColors.count], size: 17)
+                            if true {
                                 Capsule()
                                     .fill((!previewIsDark && !ios18DimWallpaper ? Color.black : Color.white).opacity(0.65))
                                     .frame(width: 14, height: 2.2)
@@ -359,11 +332,12 @@ struct LCInterfaceSettingsView: View {
                         .padding(.bottom, 6)
                 }
 
-                // Mini floating glass Dock
+                // Mini floating glass Dock (4 apps + Settings, like the real Dock)
                 HStack(spacing: 5) {
                     miniIcon(color: .blue, size: 16)
                     miniIcon(color: .pink, size: 16)
                     miniIcon(color: .green, size: 16)
+                    miniIcon(color: .orange, size: 16)
                     miniIcon(color: Color(white: 0.48), size: 16)
                 }
                 .padding(.horizontal, 7)
@@ -379,20 +353,8 @@ struct LCInterfaceSettingsView: View {
     }
 
     private func miniIcon(color: Color, size: CGFloat) -> some View {
-        let fill: Color = {
-            switch ios18IconStyle {
-            case "dark": return Color(white: 0.14)
-            case "tinted": return Color(white: 0.16)
-            default: return color
-            }
-        }()
-        let glyphColor: Color = {
-            switch ios18IconStyle {
-            case "dark": return color
-            case "tinted": return previewAccent
-            default: return .white.opacity(0.85)
-            }
-        }()
+        let fill: Color = color
+        let glyphColor: Color = .white.opacity(0.85)
 
         return RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
             .fill(fill)

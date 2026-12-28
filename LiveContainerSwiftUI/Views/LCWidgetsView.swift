@@ -116,6 +116,43 @@ final class LCWidgetStore: ObservableObject {
         save()
     }
 
+    /// Reorders widgets to match `ids` (used by drag-to-move; unknown ids keep their relative order at the end).
+    func reorderWidgets(ids: [String]) {
+        let byId = Dictionary(uniqueKeysWithValues: widgets.map { ($0.id, $0) })
+        var seen = Set<String>()
+        var reordered: [LCWidgetItem] = []
+        for id in ids {
+            if let item = byId[id], seen.insert(id).inserted {
+                reordered.append(item)
+            }
+        }
+        for item in widgets where !seen.contains(item.id) {
+            reordered.append(item)
+        }
+        guard reordered != widgets else { return }
+        widgets = reordered
+        save()
+    }
+
+    /// Moves a widget one step in the flat order (`offset` -1 = up/previous, +1 = down/next).
+    /// Because Home Screen pagination follows this flat order, moving across a page
+    /// boundary also moves the widget onto the previous/next page.
+    func moveWidget(id: String, offset: Int) {
+        guard let from = widgets.firstIndex(where: { $0.id == id }) else { return }
+        let to = min(max(from + offset, 0), widgets.count - 1)
+        guard to != from else { return }
+        let item = widgets.remove(at: from)
+        widgets.insert(item, at: to)
+        save()
+    }
+
+    func moveWidgetToTop(id: String) {
+        guard let from = widgets.firstIndex(where: { $0.id == id }), from != 0 else { return }
+        let item = widgets.remove(at: from)
+        widgets.insert(item, at: 0)
+        save()
+    }
+
     func saveMedia(for widgetId: String, from sourceURL: URL, forcedType: String? = nil) throws {
         let fm = FileManager.default
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
@@ -298,6 +335,8 @@ struct LCHomeWidgetView: View {
     let isEditing: Bool
     let jiggleAngle: Double
     var maxHeightOverride: CGFloat? = nil
+    var onMoveUp: (() -> Void)? = nil
+    var onMoveDown: (() -> Void)? = nil
     var onRemove: () -> Void
 
     @EnvironmentObject private var sharedModel: SharedModel
@@ -340,6 +379,38 @@ struct LCHomeWidgetView: View {
                 .buttonStyle(.plain)
                 .offset(x: -6, y: -6)
             }
+
+            // Move up/down controls (edit mode) — drag-to-move is also supported on the Home Screen.
+            if isEditing, onMoveUp != nil || onMoveDown != nil {
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let onMoveUp {
+                        Button(action: onMoveUp) {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.black.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Color.white.opacity(0.92), in: Circle())
+                                .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(lcUI("move_up")))
+                    }
+                    if let onMoveDown {
+                        Button(action: onMoveDown) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.black.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Color.white.opacity(0.92), in: Circle())
+                                .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(lcUI("move_down")))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .offset(x: 6, y: -6)
+            }
         }
         .rotationEffect(.degrees(jiggleAngle))
     }
@@ -368,7 +439,7 @@ struct LCHomeWidgetView: View {
                 GeometryReader { geo in
                     Group {
                         if item.mediaType == "video" {
-                            LCVideoWallpaperView(url: url)
+                            LCVideoWallpaperView(url: url, pauseWhenGuestVisible: false)
                                 .id("wvid-\(item.id)-\(item.mediaVersion ?? 0)")
                         } else if item.mediaType == "gif" {
                             LCAnimatedGIFWallpaperView(url: url)
@@ -401,16 +472,16 @@ struct LCHomeWidgetView: View {
             }
         }
         .contentShape(Rectangle())
+        // Tap only picks media for an EMPTY widget outside edit mode.
+        // The inner context menu was removed on purpose: it shadowed the
+        // Home Screen widget menu (move up/down/to-top), so long-pressing
+        // a photo/GIF widget only ever showed "pick media" and widget
+        // rearrangement appeared broken. The outer menu already offers
+        // Pick Media for media widgets, and in edit mode taps belong to
+        // drag / chevron / minus rearrangement instead of the picker.
         .onTapGesture {
-            if isEditing || url == nil {
+            if !isEditing && url == nil {
                 LCWidgetMediaPickerPresenter.shared.presentPicker(for: item.id)
-            }
-        }
-        .contextMenu {
-            Button {
-                LCWidgetMediaPickerPresenter.shared.presentPicker(for: item.id)
-            } label: {
-                Label(lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled")
             }
         }
     }
@@ -710,10 +781,11 @@ struct LCWidgetGallerySheet: View {
                     .padding(.vertical, 4)
                 }
 
-                // Currently active widgets on Home Screen
+                // Currently active widgets on Home Screen (order here = order on the Home Screen;
+                // move with the chevrons, or drag widgets directly while editing the Home Screen)
                 if !store.widgets.isEmpty {
                     Section(lcUI("widget_active_list")) {
-                        ForEach(store.widgets) { w in
+                        ForEach(Array(store.widgets.enumerated()), id: \.element.id) { index, w in
                             HStack(spacing: 10) {
                                 Image(systemName: w.kind.symbol)
                                     .foregroundColor(.accentColor)
@@ -726,6 +798,34 @@ struct LCWidgetGallerySheet: View {
                                         .foregroundColor(.secondary)
                                 }
                                 Spacer()
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        store.moveWidget(id: w.id, offset: -1)
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.up.circle.fill")
+                                        .foregroundColor(index == 0 ? Color.secondary.opacity(0.35) : Color.accentColor)
+                                        .font(.system(size: 18))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(index == 0)
+                                .accessibilityLabel(Text(lcUI("move_up")))
+
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        store.moveWidget(id: w.id, offset: 1)
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.down.circle.fill")
+                                        .foregroundColor(index == store.widgets.count - 1 ? Color.secondary.opacity(0.35) : Color.accentColor)
+                                        .font(.system(size: 18))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(index == store.widgets.count - 1)
+                                .accessibilityLabel(Text(lcUI("move_down")))
+
                                 Button(role: .destructive) {
                                     withAnimation { store.removeWidget(id: w.id) }
                                 } label: {
@@ -734,6 +834,20 @@ struct LCWidgetGallerySheet: View {
                                         .font(.system(size: 18))
                                 }
                                 .buttonStyle(.plain)
+                            }
+                            .contextMenu {
+                                Button {
+                                    store.moveWidget(id: w.id, offset: -1)
+                                } label: {
+                                    Label(lcUI("move_up"), systemImage: "arrow.up")
+                                }
+                                .disabled(index == 0)
+                                Button {
+                                    store.moveWidget(id: w.id, offset: 1)
+                                } label: {
+                                    Label(lcUI("move_down"), systemImage: "arrow.down")
+                                }
+                                .disabled(index == store.widgets.count - 1)
                             }
                         }
                     }

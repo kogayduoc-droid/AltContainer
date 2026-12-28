@@ -9,6 +9,10 @@ on:
         description: Create a nightly release
         type: boolean
         required: false
+      release__prerelease:
+        description: Create a GitHub pre-release with the unsigned IPAs
+        type: boolean
+        required: false
 
 jobs:
   build:
@@ -16,12 +20,13 @@ jobs:
     runs-on: macos-26-intel
     env:
       scheme: LiveContainer
+      ipa_name: altcontainer
       archive_path: archive
     outputs:
       scheme: ${{ steps.scheme.outputs.scheme }}
       archive_path: ${{ env.archive_path }}
-      artifact: ${{ env.scheme }}.ipa
-      artifact2: ${{ env.scheme }}+SideStore.ipa
+      artifact: ${{ env.ipa_name }}.ipa
+      artifact2: ${{ env.ipa_name }}+SideStore.ipa
     steps:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -54,6 +59,7 @@ jobs:
           file_to_build=`echo $file_to_build | awk '{$1=$1;print}'`
           echo "file_to_build=$file_to_build" >> $GITHUB_OUTPUT
       - name: Archive
+        id: archive
         env:
           scheme: ${{ steps.scheme.outputs.scheme }}
           filetype_parameter: ${{ steps.filetype_parameter.outputs.filetype_parameter }}
@@ -61,6 +67,40 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -"$filetype_parameter" "$file_to_build" -sdk iphoneos -arch arm64 -configuration Release 2>&1 | tee xcodebuild-archive.log
+      - name: Report Archive Errors
+        if: failure() && steps.archive.outcome == 'failure'
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          log_path = pathlib.Path("xcodebuild-archive.log")
+          lines = log_path.read_text(errors="ignore").splitlines() if log_path.exists() else []
+          errors = []
+          for line in lines:
+              m = re.match(r"^(.*\.swift):(\d+)(?::\d+)?:\s*(error:.*)$", line.strip())
+              if m:
+                  errors.append((m.group(1), m.group(2), m.group(3)))
+              elif "error:" in line:
+                  errors.append((None, None, line.strip()))
+          for path, lineno, message in errors[:80]:
+              if path:
+                  print(f"::error file={path},line={lineno}::{message}")
+              else:
+                  print(f"::error::{message}")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write("## xcodebuild errors\n```\n")
+                  for path, lineno, message in errors[:80]:
+                      fh.write(f"{path}:{lineno}: {message}\n" if path else f"{message}\n")
+                  fh.write("```\n")
+          PY
+      - name: Upload Archive Log
+        if: failure() && steps.archive.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-archive.log
+          path: xcodebuild-archive.log
+          if-no-files-found: ignore
       - name: Tar Build Artifact
         run: tar -cvf "$archive_path.xcarchive.tar" "$archive_path.xcarchive"
       - name: Upload a Build Artifact
@@ -75,14 +115,14 @@ jobs:
       - name: Upload a Build Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.scheme }}.ipa
-          path: ${{ env.scheme }}.ipa
+          name: ${{ env.ipa_name }}.ipa
+          path: ${{ env.ipa_name }}.ipa
       
-      - name: Upload LiveContainer+SideStore
+      - name: Upload altcontainer+SideStore
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.scheme }}+SideStore.ipa
-          path: ${{ env.scheme }}+SideStore.ipa
+          name: ${{ env.ipa_name }}+SideStore.ipa
+          path: ${{ env.ipa_name }}+SideStore.ipa
 
   release__nightly:
     name: Nightly Release
@@ -144,3 +184,62 @@ jobs:
             .github/apps_ss_lc.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Dated GitHub *pre-release* carrying the unsigned IPAs built above.
+  # Trigger manually: Actions -> Xcode - Build -> Run workflow -> enable
+  # "Create a GitHub pre-release with the unsigned IPAs". Works from any
+  # branch, e.g. to test a feature branch before merging. (Pushes to the
+  # default branch additionally refresh the rolling `nightly` pre-release
+  # via the release__nightly job above.)
+  release__prerelease:
+    name: Pre-release (unsigned IPA)
+    permissions:
+      contents: write
+    if: inputs.release__prerelease
+    runs-on: ubuntu-latest
+    needs: [build]
+    concurrency:
+      group: release__prerelease
+      cancel-in-progress: false
+
+    steps:
+      - name: Download a Build Artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+      - name: Download altcontainer+SideStore
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact2 }}
+      - name: Create GitHub Pre-release with unsigned IPAs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+          ARTIFACT2: ${{ needs.build.outputs.artifact2 }}
+        run: |
+          TAG="prerelease-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          TITLE="AltContainer Pre-release @ $(date -u +%Y%m%d) (${GITHUB_SHA::7})"
+          cat > prerelease_notes.md <<EOF
+          ## AltContainer Pre-release — unsigned IPA builds
+
+          **Commit:** https://github.com/${GH_REPO}/commit/${GITHUB_SHA}
+          **Workflow run:** ${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}
+
+          New in this pre-release:
+          - Move widgets on the Home Screen (drag in edit mode, or up/down buttons/menu).
+          - Side page-navigation rail (up/down chevrons + vertical page dots) on the right edge.
+          - Bigger iOS-style Dock (Hotbar) holding up to 4 apps in one row; pin apps via long-press -> Add to Dock.
+          - Home Folders: in edit mode, drag an app and hold it over another app (or a folder) to stack them into a folder.
+
+          These IPAs are **unsigned pre-release builds**. Sign with SideStore / AltStore / Feather / ESign before installing:
+          - altcontainer.ipa — standalone build
+          - altcontainer+SideStore.ipa — bundled with SideStore
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ARTIFACT" "$ARTIFACT2" --clobber
+          else
+            gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "$TITLE" --notes-file prerelease_notes.md "$ARTIFACT" "$ARTIFACT2"
+          fi
+          echo "### Pre-release created" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${GH_REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"

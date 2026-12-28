@@ -12,6 +12,8 @@
 
 import SwiftUI
 import UIKit
+import Combine
+import UserNotifications
 
 struct LCInAppNotificationItem: Identifiable {
     let id: UUID = UUID()
@@ -44,6 +46,10 @@ final class LCNotificationCenter: ObservableObject {
         onClick: (() -> Void)? = nil
     ) {
         DispatchQueue.main.async {
+            // Host the banners in their own window so they float ABOVE sheets
+            // (the old in-view overlay sat under presented sheets and was
+            // invisible when triggered from Settings).
+            LCNotificationWindowManager.shared.ensureWindow()
             let item = LCInAppNotificationItem(
                 title: title,
                 body: body,
@@ -276,5 +282,119 @@ private struct LCNotificationBannerCard: View {
                     }
                 }
         )
+    }
+}
+
+
+// MARK: - Notification Window (floats above sheets/alerts)
+
+/// Hosts `LCInAppNotificationOverlay` in a dedicated alert-level window sized
+/// to the banner stack at the top of the screen. Because the window only
+/// covers the top strip (and hides itself when empty), touches elsewhere pass
+/// through to the app underneath untouched.
+final class LCNotificationWindowManager {
+    static let shared = LCNotificationWindowManager()
+
+    private var window: UIWindow?
+    private var cancellable: AnyCancellable?
+
+    private init() {}
+
+    func ensureWindow() {
+        DispatchQueue.main.async {
+            if self.window == nil {
+                guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+                let win = UIWindow(windowScene: scene)
+                win.windowLevel = .alert + 1
+                win.backgroundColor = .clear
+                let host = UIHostingController(rootView: LCInAppNotificationOverlay())
+                host.view.backgroundColor = .clear
+                win.rootViewController = host
+                self.window = win
+                self.cancellable = LCNotificationCenter.shared.$items.sink { [weak self] items in
+                    DispatchQueue.main.async {
+                        self?.updateFrame(itemCount: items.count)
+                    }
+                }
+            }
+            self.updateFrame(itemCount: LCNotificationCenter.shared.items.count)
+        }
+    }
+
+    private func updateFrame(itemCount: Int) {
+        guard let window = window else { return }
+        if itemCount == 0 {
+            window.isHidden = true
+            return
+        }
+        let bounds = window.windowScene?.coordinateSpace.bounds ?? UIScreen.main.bounds
+        // ~84pt per banner (icon + two text lines + padding) + 8pt stack spacing.
+        let height = min(bounds.height, 16 + CGFloat(itemCount) * 88 + CGFloat(max(0, itemCount - 1)) * 8)
+        window.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
+        window.isHidden = false
+    }
+}
+
+
+// MARK: - Guest-App Message Notifications (UNUserNotificationCenter delegate)
+
+/// Guest apps installed in AltContainer run inside this process. When one of
+/// them (e.g. a chat app) posts a local notification for a new message while
+/// AltContainer is in the foreground, iOS would normally suppress the banner.
+/// As the notification-center delegate we intercept it and re-display it as an
+/// AltContainer floating banner (above everything, including sheets).
+/// Note: true APNs server push is bound to the guest app's original bundle ID
+/// and generally cannot be delivered to a sideloaded copy, so local
+/// notifications posted by the running guest app are what we can capture.
+final class LCAppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = LCAppNotificationDelegate()
+
+    private override init() { super.init() }
+
+    /// Install as the system notification-center delegate. Call once at launch.
+    func install() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Ask iOS for permission so guest apps' local notifications are delivered.
+    func requestPermission(completion: @escaping (Bool) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            DispatchQueue.main.async { completion(granted) }
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let content = notification.request.content
+        if !content.title.isEmpty || !content.body.isEmpty {
+            let guest = guestApp(for: content.userInfo)
+            lcNotify(
+                title: content.title.isEmpty ? (guest?.name ?? "Alt Container") : content.title,
+                body: content.body,
+                icon: guest?.icon,
+                systemIcon: "bell.badge.fill",
+                accent: .blue
+            )
+        }
+        // We display our own floating banner instead of the system banner.
+        completionHandler([])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        completionHandler()
+    }
+
+    /// Best-effort: find which installed guest app a notification belongs to by
+    /// matching its bundle ID / display name against string values in userInfo.
+    private func guestApp(for userInfo: [AnyHashable: Any]) -> (name: String, icon: UIImage?)? {
+        let strings = userInfo.values.compactMap { $0 as? String }
+        guard !strings.isEmpty else { return nil }
+        for app in LCAppSortManager.shared.sortedApps {
+            let bundleId = app.bundleIdentifier
+            let name = app.appInfo.displayName() ?? app.displayName
+            if strings.contains(where: { $0 == bundleId || $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                return (name, app.appInfo.iconIsDarkIcon(false))
+            }
+        }
+        return nil
     }
 }

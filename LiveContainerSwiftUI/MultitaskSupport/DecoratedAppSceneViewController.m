@@ -298,24 +298,9 @@
         y = MAX(maxFrame.origin.y, MIN(CGRectGetMaxY(maxFrame) - h, y));
         CGRect newFrame = CGRectMake(x, y, w, h);
 
-        BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-        CGFloat navBarHeight = 44;
-        self.navigationBar.hidden = NO;
-        [NSLayoutConstraint deactivateConstraints:self.activatedVerticalConstraints];
-        if (bottomWindowBar) {
-            self.activatedVerticalConstraints = @[
-                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-navBarHeight],
-                [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
-            ];
-        } else {
-            self.activatedVerticalConstraints = @[
-                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:navBarHeight],
-                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-                [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
-            ];
-        }
-        [NSLayoutConstraint activateConstraints:self.activatedVerticalConstraints];
+        // isMaximized is already NO, so the shared helper re-shows the bar
+        // (hidden=NO, alpha=1, height-44 constraints) consistently.
+        [self updateVerticalConstraints];
 
         self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
@@ -325,10 +310,17 @@
             self.resizeHandle.alpha = 1;
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
+            // Guarantee the headbar is actually visible after restore, even if a
+            // racing animation (e.g. from the maximize transition) left it faded/hidden.
+            self.navigationBar.hidden = NO;
+            self.navigationBar.alpha = 1;
+            [self.navigationBar setNeedsLayout];
+            [self.view layoutIfNeeded];
+            [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 settings.peripheryInsets = UIEdgeInsetsZero;
                 settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
-                CGFloat contentH = MAX(100, (newFrame.size.height - navBarHeight) / self.scaleRatio);
+                CGFloat contentH = MAX(100, (newFrame.size.height - 44) / self.scaleRatio);
                 CGFloat contentW = MAX(100, newFrame.size.width / self.scaleRatio);
                 if (UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
                     settings.frame = CGRectMake(0, 0, contentH, contentW);
@@ -345,9 +337,9 @@
             [self updateMaximizedFrameWithSettings:settings];
         };
         [self updateOriginalFrame];
+        self.isMaximized = YES;
+        [self updateVerticalConstraints];
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            self.isMaximized = YES;
-            [self updateVerticalConstraints];
             
             self.view.layer.borderWidth = 0;
             self.resizeHandle.alpha = 0;
@@ -529,12 +521,14 @@
 
 - (void)updateVerticalConstraints {
     [self.view layoutIfNeeded];
+    BOOL hideWindowBar = self.isMaximized;
+    // Apply hidden immediately (it is not animatable); nesting it inside an
+    // animation block can leave the bar in an inconsistent state.
+    self.navigationBar.hidden = hideWindowBar;
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-        BOOL hideWindowBar = self.isMaximized;
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
-        self.navigationBar.hidden = hideWindowBar;
         
         // Update safe area insets
         if(self.isMaximized) {

@@ -59,7 +59,6 @@ struct LCTabView: View {
                 }
             }
 
-            LCInAppNotificationOverlay()
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)

@@ -6,6 +6,10 @@ import Intents
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? ) -> Bool {
         application.shortcutItems = nil
+        // Capture guest-app message notifications and re-display them as floating banners.
+        LCAppNotificationDelegate.shared.install()
+        // Re-assert the rotation lock on every physical rotation.
+        LCHostOrientationLock.install()
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")
         
         NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
@@ -39,6 +43,10 @@ import Intents
         configuration.delegateClass = SceneDelegate.self
         return configuration
     }
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor scene: UIScene) -> UIInterfaceOrientationMask {
+        LCHostOrientationLock.orientationMask
+    }
     
     func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? {
         switch intent {
@@ -55,7 +63,15 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate, ObservableObject { // Make
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         self.window = (scene as? UIWindowScene)?.keyWindow
     }
-    
+
+    // The host scene's delegate is consulted for its supported orientations;
+    // honour the rotation lock here too (the app-delegate method alone is
+    // not always used for SwiftUI scenes with a custom scene delegate).
+    @available(iOS 16.0, *)
+    func windowScene(_ windowScene: UIWindowScene, supportedInterfaceOrientationsFor traitCollection: UITraitCollection) -> UIInterfaceOrientationMask {
+        LCHostOrientationLock.orientationMask
+    }
+
 }
 
 
