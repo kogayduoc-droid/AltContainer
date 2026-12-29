@@ -221,11 +221,11 @@ enum LCHostOrientationLock {
         static let minAdaptiveDockWidth: CGFloat = 50.0
         static let minAdaptiveIconSize: CGFloat = 10.0
         static let maxIconSize: CGFloat = 100.0
-        static let minCollapsedHeight: CGFloat = 180.0
-        static let collapsedBarWidth: CGFloat = 76.0
+        static let minCollapsedHeight: CGFloat = 136.0
+        static let collapsedBarWidth: CGFloat = 54.0
         static let expandedBarHeight: CGFloat = 66.0
-        static let expandedBarWidth: CGFloat = 84.0
-        static let expandedHorizontalMargin: CGFloat = 14.0
+        static let expandedBarWidth: CGFloat = 60.0
+        static let expandedHorizontalMargin: CGFloat = 10.0
         static let minCollapsedButtonSize: CGFloat = 44.0
         static let maxCollapsedButtonSize: CGFloat = 80.0
         static let initialDockShowHeight: CGFloat = 118.0
@@ -246,15 +246,15 @@ enum LCHostOrientationLock {
         static var hideGestureThreshold: CGFloat { 16 }
         static let edgeSwipeThreshold: CGFloat = 30.0
         
-        static let standardAnimationDuration: TimeInterval = 0.3
-        static let longAnimationDuration: TimeInterval = 0.36
+        static let standardAnimationDuration: TimeInterval = 0.26
+        static let longAnimationDuration: TimeInterval = 0.32
         static let shortAnimationDuration1: TimeInterval = 0.15
         static let shortAnimationDuration2: TimeInterval = 0.1
         
-        static let standardSpringDamping: CGFloat = 0.82
-        static let showHideSpringDamping: CGFloat = 0.78
-        static let standardSpringVelocity: CGFloat = 0.35
-        static let showHideSpringVelocity: CGFloat = 0.5
+        static let standardSpringDamping: CGFloat = 0.88
+        static let showHideSpringDamping: CGFloat = 0.82
+        static let standardSpringVelocity: CGFloat = 0.2
+        static let showHideSpringVelocity: CGFloat = 0.4
         
         static let initialScale: CGFloat = 0.85
         static let bringToFrontScale: CGFloat = 1.02
@@ -270,7 +270,7 @@ enum LCHostOrientationLock {
     }
 
     public var adaptiveIconSize: CGFloat {
-        return 46.0
+        return 44.0
     }
 
     public var keyWindow: UIWindow? {
@@ -379,27 +379,36 @@ enum LCHostOrientationLock {
         }
     }
 
+    private var isClassicOriginalDock: Bool {
+        let d = LCUtils.appGroupUserDefault
+        return d.string(forKey: "LCSelectedUIStyle") == "classic" && d.string(forKey: "LCClassicDockStyle") == "old"
+    }
+
     /// Frame along the right edge, vertically centred on `centerY`
     /// (the pill's stored/dragged position) and clamped on screen.
     /// Collapsed: the slim pill hitbox. Expanded: the vertical drawer.
     private func frameForCenterY(_ centerY: CGFloat, in bounds: CGRect) -> CGRect {
         let safeRight = safeAreaInsets.right
+        if isClassicOriginalDock {
+            let w: CGFloat = 56
+            let h: CGFloat = isCollapsed
+                ? 56
+                : min(CGFloat(2 + apps.count) * 52 + 12, bounds.height * 0.85)
+            let margin: CGFloat = 10
+            let x = bounds.width - max(safeRight, margin) - w - 4
+            let y = min(max(centerY - h / 2, 20), max(20, bounds.height - h - 20))
+            return CGRect(x: max(4, x), y: y, width: w, height: h)
+        }
         if isCollapsed {
             let size = CGSize(width: Constants.collapsedBarWidth, height: Constants.minCollapsedHeight)
             let x = bounds.width - max(safeRight, 2) - size.width
             let y = min(max(centerY - size.height / 2, 2), max(2, bounds.height - size.height - 2))
             return CGRect(x: x, y: y, width: size.width, height: size.height)
         }
-        // Expanded drawer is vertical along the right edge, centred on
-        // the pill's centreY. Portrait: ~62% of the screen height
-        // (capped). Landscape: the screen height is small, so use ~92%
-        // — at 62% the fixed controls (segment, buttons, gear, grip)
-        // would squeeze the app list's scroll area to zero height and
-        // the apps would disappear.
         let drawerHeight: CGFloat
         if dockPanelMode == .actions && !isActionsBookmarksExpanded {
             // Compact height when viewing the Tools panel (4 tool icons + segment + gear + grip)
-            drawerHeight = min(330, bounds.height * 0.88)
+            drawerHeight = min(312, bounds.height * 0.88)
         } else {
             drawerHeight = bounds.height < bounds.width
                 ? min(bounds.height * 0.92, 560)
@@ -536,18 +545,21 @@ enum LCHostOrientationLock {
     }
 
     private func applyNewFrame(_ newFrame: CGRect, for hostingController: UIHostingController<AnyView>, animated: Bool) {
+        hostingController.view.clipsToBounds = true
         if animated {
             UIView.animate(
                 withDuration: Constants.standardAnimationDuration,
                 delay: 0,
                 usingSpringWithDamping: Constants.standardSpringDamping,
                 initialSpringVelocity: Constants.standardSpringVelocity,
-                options: [.curveEaseOut, .allowUserInteraction]
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
             ) {
                 hostingController.view.frame = newFrame
+                hostingController.view.layoutIfNeeded()
             }
         } else {
             hostingController.view.frame = newFrame
+            hostingController.view.layoutIfNeeded()
         }
     }
     
@@ -1158,12 +1170,10 @@ public struct MultitaskDockSwiftView: View {
 
     public var body: some View {
         ZStack {
-            if dockManager.isCollapsed {
-                if useClassicOldDock {
-                    classicFloatingDockButton
-                } else {
-                    collapsedSideHandleBar
-                }
+            if useClassicOldDock {
+                classicOriginalDockView
+            } else if dockManager.isCollapsed {
+                collapsedSideHandleBar
             } else {
                 expandedVerticalDrawerBar
             }
@@ -1175,38 +1185,99 @@ public struct MultitaskDockSwiftView: View {
         .onAppear { rotationLocked = LCHostOrientationLock.isLocked }
     }
 
-    /// Classic UI floating circular dock toggle button (tap to open, drag vertically to move).
-    private var classicFloatingDockButton: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            ZStack {
-                Circle()
-                    .fill(Color.black.opacity(handleLit ? 0.72 : 0.42))
-                    .frame(width: 48, height: 48)
-                    .overlay {
-                        Circle()
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
+    /// Original upstream LiveContainer Multitask Dock (verbatim):
+    /// Blue rounded-square chevron button when collapsed; gray Collapse +
+    /// Minimize All + running AppIconView stack inside a dark rounded card when expanded.
+    private var classicOriginalDockView: some View {
+        VStack(spacing: 8) {
+            if dockManager.isCollapsed {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(
+                            LinearGradient(
+                                gradient: Gradient(colors: [
+                                    Color.blue.opacity(dockManager.isDockHidden ? 0.4 : 0.8),
+                                    Color.blue.opacity(dockManager.isDockHidden ? 0.3 : 0.6)
+                                ]),
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
+
+                    Image(systemName: dockManager.isDockHidden ? "eye.slash" : "chevron.up")
+                        .foregroundColor(.white)
+                        .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .bold))
+                        .shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 1)
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Color.white.opacity(dockManager.isDockHidden ? 0.2 : 0.3), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+                .onTapGesture {
+                    dockManager.toggleDockCollapse()
+                }
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        // Original CollapseButtonView
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.gray.opacity(0.8))
+                                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
+                            Image(systemName: "chevron.down")
+                                .foregroundColor(.white)
+                                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                        )
+                        .onTapGesture {
+                            dockManager.toggleDockCollapse()
+                        }
+
+                        // Original MinimizeAllButtonView
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.gray.opacity(0.8))
+                                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
+                            Image(systemName: "rectangle.stack.badge.minus")
+                                .foregroundColor(.white)
+                                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                        )
+                        .onTapGesture {
+                            dockManager.minimizeAllWindows()
+                        }
+
+                        ForEach(dockManager.apps) { app in
+                            AppIconView(app: app)
+                        }
                     }
-                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(.white.opacity(handleLit ? 0.96 : 0.65))
-            }
-            .padding(.trailing, 8)
-            .onTapGesture {
-                lightHandle()
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                dockManager.setDockCollapsed(false)
+                }
+                .clipped()
             }
         }
+        .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white.opacity(0.001))
-        .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.35), value: handleLit)
+        .background(
+            RoundedRectangle(cornerRadius: 15)
+                .fill(Color.black.opacity(dockManager.isDockHidden ? 0.3 : 0.7))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15)
+                        .stroke(Color.white.opacity(dockManager.isDockHidden ? 0.1 : 0.3), lineWidth: 1)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
         .gesture(
-            DragGesture(minimumDistance: 6)
+            DragGesture(minimumDistance: 8)
                 .onChanged { value in
-                    if !handleLit { lightHandle() }
                     let t = value.translation
                     if dockManager.liveDragStartCenter == nil && abs(t.height) > 6 {
                         dockManager.beginLiveDockDrag()
@@ -1217,20 +1288,15 @@ public struct MultitaskDockSwiftView: View {
                     }
                 }
                 .onEnded { value in
-                    lightHandle()
                     let t = value.translation
                     let start = dockManager.liveDragStartCenter
                     dockManager.liveDragStartCenter = nil
                     if let start {
                         dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
                         dockManager.persistDockCenterY(start.y + t.height)
-                    } else if t.width < -20 {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        dockManager.setDockCollapsed(false)
                     }
                 }
         )
-        .onAppear { scheduleHandleDim() }
     }
 
     /// Dim the collapsed handle after a short idle period (it stays
@@ -1298,8 +1364,8 @@ public struct MultitaskDockSwiftView: View {
                         dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
                         dockManager.persistDockCenterY(start.y + t.height)
                     }
-                    // Generous leftward swipe/flick into the screen opens the drawer.
-                    if t.width < -22 && abs(t.height) < 55 {
+                    // Responsive leftward swipe/flick into the screen opens the drawer.
+                    if t.width < -24 && abs(t.height) < 44 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(false)
                     }
@@ -1311,51 +1377,55 @@ public struct MultitaskDockSwiftView: View {
     /// Vertical drawer along the right edge, centred on the pill's
     /// centreY: segment toggle, scrollable list of ALL apps
     /// (active/minimized/stopped) with Minimize/Restore + Close All
-    /// controls, Settings gear, grip handle. Tapping outside collapses
-    /// it (window-level outside-tap in the manager); the grip tap and
-    /// swipe-right also collapse.
+    /// controls, Settings gear, grip handle.
     private var expandedVerticalDrawerBar: some View {
         let isMaxVisible = dockManager.hasMaximizedVisibleWindow()
-        return VStack(spacing: 8) {
+        return VStack(spacing: 6) {
             if showQuickActions {
                 panelSegmentToggle
             }
 
-            if dockManager.dockPanelMode == .actions && showQuickActions {
-                actionsPanel
-            } else {
-                appsStrip(isMaxVisible: isMaxVisible)
+            Group {
+                if dockManager.dockPanelMode == .actions && showQuickActions {
+                    actionsPanel
+                        .transition(.opacity)
+                } else {
+                    appsStrip(isMaxVisible: isMaxVisible)
+                        .transition(.opacity)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
             gearButton
 
             // Horizontal collapse handle at the bottom (tap or swipe right to collapse)
             Capsule()
                 .fill(Color.white.opacity(0.45))
-                .frame(width: 28, height: 4.5)
-                .padding(.vertical, 3)
+                .frame(width: 24, height: 4)
+                .padding(.vertical, 2)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     dockManager.setDockCollapsed(true)
                 }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 7)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 5)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Solid (non-material) background: a backdrop blur/glass over an
-        // animating guest surface is re-rendered every frame and halves FPS.
-        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Color.black.opacity(0.58))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.26), lineWidth: 0.6)
         }
-        .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.38), radius: 16, y: 6)
+        .animation(.easeOut(duration: 0.22), value: dockManager.dockPanelMode)
         .gesture(
             DragGesture(minimumDistance: 14)
                 .onEnded { value in
                     // Swipe right collapses back to the fixed pill.
-                    if value.translation.width > 90 && abs(value.translation.height) < 30 {
+                    if value.translation.width > 70 && abs(value.translation.height) < 36 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(true)
                     }
@@ -1380,38 +1450,38 @@ public struct MultitaskDockSwiftView: View {
     private func segmentButton(icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+            withAnimation(.easeOut(duration: 0.22)) {
                 action()
             }
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(selected ? .black : .white)
-                    .frame(width: 24, height: 32)
+                .foregroundColor(selected ? .black : .white)
+                .frame(width: 24, height: 30)
                 .background(selected ? Color.white : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
     }
 
     /// Compact scrollable list of ALL apps (active/minimized/stopped) with the
-    /// fixed Minimize/Restore and Close All controls. Tapping the strip
-    /// background switches to the quick-actions panel.
+    /// fixed Minimize/Restore and Close All controls.
     private func appsStrip(isMaxVisible: Bool) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 9) {
+                VStack(spacing: 8) {
                     ForEach(drawerEntries) { entry in
                         DrawerAppItemView(entry: entry)
                     }
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 2)
+                .padding(.vertical, 3)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .id(dockManager.activeStateVersion)
             .onTapGesture {
                 if showQuickActions {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    withAnimation(.easeOut(duration: 0.22)) {
                         dockManager.dockPanelMode = .actions
                     }
                 }
@@ -1420,7 +1490,7 @@ public struct MultitaskDockSwiftView: View {
             // Fixed divider separating scrollable apps from pinned trailing controls
             Rectangle()
                 .fill(Color.white.opacity(0.22))
-                .frame(width: 30, height: 1)
+                .frame(width: 28, height: 1)
 
             // Minimize / Restore from Fullscreen button
             Button {
@@ -1436,7 +1506,7 @@ public struct MultitaskDockSwiftView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.white)
                 }
-                .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
             }
             .buttonStyle(.plain)
 
@@ -1449,7 +1519,7 @@ public struct MultitaskDockSwiftView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.white)
             }
-            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+            .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -1465,7 +1535,7 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// Quick-actions panel (formerly the left quick bar): Install IPA,
-    /// Bookmarks tray, Sources, Tweaks, Rotation Lock.
+    /// Bookmarks tray, Sources, Tweaks.
     private var actionsPanel: some View {
         Group {
             if dockManager.isActionsBookmarksExpanded {
@@ -1476,7 +1546,7 @@ public struct MultitaskDockSwiftView: View {
                         dockManager.postQuickAction("installIPA")
                     }
                     actionButton(symbol: "bookmark", colors: [Color(red: 255/255, green: 204/255, blue: 0/255), Color(red: 255/255, green: 149/255, blue: 0/255)]) {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        withAnimation(.easeOut(duration: 0.22)) {
                             dockManager.isActionsBookmarksExpanded = true
                         }
                     }
@@ -1491,7 +1561,7 @@ public struct MultitaskDockSwiftView: View {
         }
         .onTapGesture {
             if dockManager.isActionsBookmarksExpanded {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                withAnimation(.easeOut(duration: 0.22)) {
                     dockManager.isActionsBookmarksExpanded = false
                 }
             }

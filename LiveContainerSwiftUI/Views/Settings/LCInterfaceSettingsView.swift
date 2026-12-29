@@ -75,7 +75,7 @@ struct LCInterfaceSettingsView: View {
                 Section {
                     Picker("Thanh điều hướng", selection: $classicDockStyle) {
                         Text("Mới (Vuốt cạnh)").tag("new")
-                        Text("Cũ (Nút nổi)").tag("old")
+                        Text("Cũ (Bản gốc)").tag("old")
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: classicDockStyle) { _ in
@@ -86,7 +86,7 @@ struct LCInterfaceSettingsView: View {
                 } header: {
                     Text("Thanh điều hướng")
                 } footer: {
-                    Text("Chọn giữa thanh điều hướng vuốt cạnh mới hoặc nút tròn nổi kiểu cũ khi dùng giao diện Classic.")
+                    Text("Chọn giữa thanh điều hướng vuốt cạnh mới hoặc thanh điều hướng bản gốc LiveContainer khi dùng giao diện Classic.")
                 }
             }
 
@@ -229,6 +229,11 @@ struct LCInterfaceSettingsView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             uiStyle = style
+        }
+        if #available(iOS 16.0, *) {
+            DispatchQueue.main.async {
+                MultitaskDockManager.shared.updateDockFrame(animated: true)
+            }
         }
     }
 
