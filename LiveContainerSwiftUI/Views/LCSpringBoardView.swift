@@ -280,13 +280,15 @@ struct LCSpringBoardView: View {
         Array(repeating: GridItem(.flexible(), spacing: isCompactLandscape ? 10 : (isWideLayout ? 20 : 12)), count: columnCount)
     }
 
+    @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var largeIcons: Bool = false
+
     private var iconDimension: CGFloat {
         if isCompactLandscape {
-            return 50
+            return largeIcons ? 58 : 50
         } else if isWideLayout {
-            return 66
+            return largeIcons ? 78 : 66
         } else {
-            return 62
+            return largeIcons ? 72 : 62
         }
     }
 
@@ -772,8 +774,10 @@ struct LCSpringBoardView: View {
                     .animation(.spring(response: 0.22, dampingFraction: 0.78), value: stackTargetId)
                     .lcGridDrag(
                         enabled: isEditing,
-                        gesture: DragGesture(minimumDistance: 5, coordinateSpace: .named(coordSpace))
+                        gesture: DragGesture(minimumDistance: 0, coordinateSpace: .named(coordSpace))
                             .onChanged { value in
+                                let dist = hypot(value.translation.width, value.translation.height)
+                                guard draggingItemId == placement.id || dist >= 4 else { return }
                                 handleGridDragChanged(
                                     placementId: placement.id,
                                     rect: rect,
@@ -791,6 +795,7 @@ struct LCSpringBoardView: View {
                                 )
                             }
                             .onEnded { _ in
+                                guard draggingItemId == placement.id else { return }
                                 handleGridDragEnded(
                                     placementId: placement.id,
                                     pageIndex: pageIndex,
@@ -1506,7 +1511,7 @@ struct LCSpringBoardView: View {
             }
             .padding(.top, 4)
 
-            if true {
+            if !largeIcons {
                 Text(folder.name)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
@@ -1517,7 +1522,7 @@ struct LCSpringBoardView: View {
         .frame(width: iconDimension + 16)
         .rotationEffect(.degrees(jiggleAngle))
         .contentShape(Rectangle())
-        .contextMenu {
+        .lcContextMenu(enabled: !isEditing) {
             Button {
                 startRenameFolder(folder)
             } label: {
@@ -1557,11 +1562,11 @@ struct LCSpringBoardView: View {
         let jiggleAngle: Double = isEditing ? (index.isMultiple(of: 2) ? (jigglePhase ? 1.4 : -1.3) : (jigglePhase ? -1.4 : 1.3)) : 0
         let radius = iconDimension * 0.225
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: largeIcons ? 0 : 6) {
             ZStack(alignment: .topTrailing) {
-                styledAppIcon(model, size: iconDimension)
+                styledAppIcon(model, size: iconDimension, applyShadow: false)
                     .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: radius, style: .continuous))
-                    .contextMenu {
+                    .lcContextMenu(enabled: !isEditing) {
                         Button {
                             handleAppTap(model, skipContainerPicker: true)
                         } label: {
@@ -1660,6 +1665,7 @@ struct LCSpringBoardView: View {
                             Label("lc.appBanner.uninstall".loc, systemImage: "trash")
                         }
                     }
+                    .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
 
                 if !isEditing && model.uiContainers.count > 1 {
                     Text("\(model.uiContainers.count)")
@@ -1693,7 +1699,7 @@ struct LCSpringBoardView: View {
             }
             .padding(.top, 4)
 
-            if true {
+            if !largeIcons {
                 Text(model.appInfo.displayName() ?? model.displayName)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
@@ -1714,14 +1720,14 @@ struct LCSpringBoardView: View {
     }
 
     @ViewBuilder
-    private func styledAppIcon(_ model: LCAppModel, size: CGFloat) -> some View {
+    private func styledAppIcon(_ model: LCAppModel, size: CGFloat, applyShadow: Bool = true) -> some View {
         let radius = size * 0.225
         let key = appKey(model)
         let customEntry = customIconManager.entry(for: key)
         let customURL = customEntry != nil ? customIconManager.fileURL(for: key) : nil
         let uiImg = model.appInfo.iconIsDarkIcon(darkModeIcon)
 
-        return Group {
+        Group {
             if let customEntry, let customURL {
                 if customEntry.mediaType == "gif" {
                     LCAnimatedGIFWallpaperView(url: customURL, fitMode: "fill")
@@ -1738,10 +1744,6 @@ struct LCSpringBoardView: View {
                 Image(uiImage: uiImg)
                     .resizable()
                     .scaledToFill()
-                    .scaleEffect(1.08)
-                    .brightness(0)
-                    .contrast(1.0)
-                    .saturation(1.0)
             } else {
                 ZStack {
                     LinearGradient(
@@ -1758,7 +1760,7 @@ struct LCSpringBoardView: View {
         .frame(width: size, height: size)
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
+        .shadow(color: applyShadow ? .black.opacity(0.35) : .clear, radius: applyShadow ? 9 : 0, y: applyShadow ? 4 : 0)
     }
 
     @ViewBuilder
@@ -2404,15 +2406,7 @@ struct LCSpringBoardView: View {
             }
             self.installProgressVisible = false
             let appDisplayName = finalNewApp.displayName() ?? "App"
-            lcNotify(
-                title: appDisplayName,
-                body: "\(lcUI("installed")) \(appDisplayName)",
-                icon: finalNewApp.iconIsDarkIcon(false),
-                systemIcon: "checkmark.circle.fill",
-                accent: .green
-            ) {
-                self.handleAppTap(newModel)
-            }
+            showToast("\(lcUI("installed")) \(appDisplayName)")
         }
     }
 }
@@ -2947,6 +2941,15 @@ private extension View {
     func lcHoldToDrag<G: Gesture>(enabled: Bool, gesture: G) -> some View {
         if enabled {
             self.simultaneousGesture(gesture)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func lcContextMenu<MenuItems: View>(enabled: Bool, @ViewBuilder menuItems: () -> MenuItems) -> some View {
+        if enabled {
+            self.contextMenu(menuItems: menuItems)
         } else {
             self
         }

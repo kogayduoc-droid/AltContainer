@@ -6,8 +6,6 @@ import Intents
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? ) -> Bool {
         application.shortcutItems = nil
-        // Capture guest-app message notifications and re-display them as floating banners.
-        LCAppNotificationDelegate.shared.install()
         // Re-assert the rotation lock on every physical rotation.
         LCHostOrientationLock.install()
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")

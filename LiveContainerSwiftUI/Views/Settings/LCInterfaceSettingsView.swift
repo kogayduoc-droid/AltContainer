@@ -20,6 +20,7 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) private var ios18AskContainerOnLaunch: Bool = true
     @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var ios18WidgetScale: Double = 1.0
     @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var ios18ShowQuickBar: Bool = true
+    @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var ios18LargeIcons: Bool = false
     @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
 
     @ObservedObject private var sortManager = LCAppSortManager.shared
@@ -130,6 +131,16 @@ struct LCInterfaceSettingsView: View {
                 }
 
                 Section(lcUI("home_screen")) {
+                    HStack {
+                        Text("Kích cỡ biểu tượng")
+                        Spacer()
+                        Picker("Kích cỡ biểu tượng", selection: $ios18LargeIcons) {
+                            Text("Nhỏ").tag(false)
+                            Text("Lớn").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 165)
+                    }
                     Toggle(lcUI("dim_wallpaper"), isOn: $ios18DimWallpaper)
                     Toggle(lcUI("show_search_pill"), isOn: $ios18ShowSearchBar)
                     Toggle(lcUI("show_quick_bar"), isOn: $ios18ShowQuickBar)
@@ -188,33 +199,6 @@ struct LCInterfaceSettingsView: View {
                     }
                 }
 
-            }
-
-            Section(lcUI("notifications_section")) {
-                Button {
-                    LCNotificationCenter.shared.triggerDemoSingle()
-                } label: {
-                    Label(lcUI("test_notification"), systemImage: "bell.badge.fill")
-                }
-
-                Button {
-                    LCNotificationCenter.shared.triggerDemoStack()
-                } label: {
-                    Label(lcUI("test_stacked_notifications"), systemImage: "bell.and.waves.left.and.right.fill")
-                }
-
-                Button {
-                    LCAppNotificationDelegate.shared.requestPermission { granted in
-                        lcNotify(
-                            title: "Alt Container",
-                            body: lcUI(granted ? "notif_permission_ok" : "notif_permission_denied"),
-                            systemIcon: granted ? "bell.badge.fill" : "bell.slash.fill",
-                            accent: granted ? .blue : .red
-                        )
-                    }
-                } label: {
-                    Label(lcUI("notif_permission_button"), systemImage: "bell.badge")
-                }
             }
         }
         .navigationTitle(lcUI("interface_home_screen"))

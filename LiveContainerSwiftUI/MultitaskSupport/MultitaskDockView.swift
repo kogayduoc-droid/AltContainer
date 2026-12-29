@@ -376,20 +376,35 @@ enum LCHostOrientationLock {
         return d.string(forKey: "LCSelectedUIStyle") == "classic" && d.string(forKey: "LCClassicDockStyle") == "old"
     }
 
-    /// Frame along the right edge, vertically centred on `centerY`
+    var isClassicOnRightSide: Bool {
+        (LCUtils.appGroupUserDefault.string(forKey: "LCMultitaskDockPosition") ?? "right") != "left"
+    }
+
+    func setClassicDockSide(onRight: Bool) {
+        LCUtils.appGroupUserDefault.set(onRight ? "right" : "left", forKey: "LCMultitaskDockPosition")
+        updateDockFrame(animated: true)
+    }
+
+    /// Frame along the edge, vertically centred on `centerY`
     /// (the pill's stored/dragged position) and clamped on screen.
-    /// Collapsed: the slim pill hitbox. Expanded: the vertical drawer.
     private func frameForCenterY(_ centerY: CGFloat, in bounds: CGRect) -> CGRect {
         let safeRight = safeAreaInsets.right
+        let safeLeft = safeAreaInsets.left
         if isClassicOriginalDock {
-            let w: CGFloat = 56
+            let w: CGFloat = 58
             let h: CGFloat = isCollapsed
-                ? 56
-                : min(CGFloat(2 + apps.count) * 52 + 12, bounds.height * 0.85)
-            let margin: CGFloat = 10
-            let x = bounds.width - max(safeRight, margin) - w - 4
+                ? 58
+                : min(CGFloat(2 + apps.count) * 52 + 16, bounds.height * 0.85)
+            let onRight = isClassicOnRightSide
+            let hideOffset: CGFloat = isDockHidden ? (w * 0.65) : 0
+            let x: CGFloat
+            if onRight {
+                x = bounds.width - max(safeRight, 8) - w + hideOffset
+            } else {
+                x = max(safeLeft, 8) - hideOffset
+            }
             let y = min(max(centerY - h / 2, 20), max(20, bounds.height - h - 20))
-            return CGRect(x: max(4, x), y: y, width: w, height: h)
+            return CGRect(x: x, y: y, width: w, height: h)
         }
         if isCollapsed {
             // Visual-only slim pill on the right edge (isUserInteractionEnabled = false);
@@ -474,12 +489,6 @@ enum LCHostOrientationLock {
     /// Forget the custom position and return to the default right-edge anchor.
     func resetDockPosition() {
         LCUtils.appGroupUserDefault.set(false, forKey: "LCMultitaskDockCustomCenter")
-        lcNotify(
-            title: lcUI("notif_dock_reset_title"),
-            body: lcUI("notif_dock_reset_body"),
-            systemIcon: "macwindow.on.rectangle",
-            accent: .blue
-        )
         updateDockFrame()
     }
 
@@ -487,6 +496,7 @@ enum LCHostOrientationLock {
 
     private var outsideTapGesture: UITapGestureRecognizer?
     private var rightEdgePanGesture: UIScreenEdgePanGestureRecognizer?
+    private var leftEdgePanGesture: UIScreenEdgePanGestureRecognizer?
 
     private func installOutsideTapGestureIfNeeded() {
         guard let window = keyWindow else { return }
@@ -501,33 +511,64 @@ enum LCHostOrientationLock {
             let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleRightEdgePan(_:)))
             edgePan.edges = .right
             edgePan.delegate = self
-            edgePan.cancelsTouchesInView = false
+            edgePan.cancelsTouchesInView = true
             window.addGestureRecognizer(edgePan)
             rightEdgePanGesture = edgePan
+        }
+        if leftEdgePanGesture == nil {
+            let leftPan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleLeftEdgePan(_:)))
+            leftPan.edges = .left
+            leftPan.delegate = self
+            leftPan.cancelsTouchesInView = true
+            window.addGestureRecognizer(leftPan)
+            leftEdgePanGesture = leftPan
         }
     }
 
     @objc private func handleOutsideTap() {
-        if isVisible && !isCollapsed {
+        if isVisible && !isCollapsed && !isClassicOriginalDock {
             setDockCollapsed(true)
         }
     }
 
     @objc private func handleRightEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard isVisible, isCollapsed, !isClassicOriginalDock else { return }
+        guard isVisible else { return }
         guard gesture.state == .changed || gesture.state == .ended else { return }
         let tx = gesture.translation(in: gesture.view).x
-        if tx < -18 {
+        if isClassicOriginalDock {
+            if isDockHidden && isClassicOnRightSide && tx < -18 {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                showDockFromHidden()
+            }
+            return
+        }
+        if isCollapsed && tx < -18 {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             setDockCollapsed(false)
         }
     }
 
+    @objc private func handleLeftEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard isVisible, isClassicOriginalDock, isDockHidden, !isClassicOnRightSide else { return }
+        guard gesture.state == .changed || gesture.state == .ended else { return }
+        let tx = gesture.translation(in: gesture.view).x
+        if tx > 18 {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showDockFromHidden()
+        }
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === rightEdgePanGesture {
-            return isVisible && isCollapsed && !isClassicOriginalDock
+            if isClassicOriginalDock {
+                return isVisible && isDockHidden && isClassicOnRightSide
+            }
+            return isVisible && isCollapsed
         }
-        guard isVisible, !isCollapsed, let hostView = hostingController?.view, let window = keyWindow else { return false }
+        if gestureRecognizer === leftEdgePanGesture {
+            return isVisible && isClassicOriginalDock && isDockHidden && !isClassicOnRightSide
+        }
+        guard isVisible, !isCollapsed, !isClassicOriginalDock, let hostView = hostingController?.view, let window = keyWindow else { return false }
         let isOutside = !hostView.frame.contains(touch.location(in: window))
         if isOutside {
             DispatchQueue.main.async { [weak self] in
@@ -542,6 +583,10 @@ enum LCHostOrientationLock {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        // Edge-pan gestures must NEVER scroll/swipe the Home Screen or background apps underneath!
+        if gestureRecognizer === rightEdgePanGesture || gestureRecognizer === leftEdgePanGesture {
+            return false
+        }
         return true
     }
 
@@ -1231,7 +1276,7 @@ public struct MultitaskDockSwiftView: View {
             DragGesture(minimumDistance: 8)
                 .onChanged { value in
                     let t = value.translation
-                    if dockManager.liveDragStartCenter == nil && abs(t.height) > 6 {
+                    if dockManager.liveDragStartCenter == nil && abs(t.height) > 6 && abs(t.height) >= abs(t.width) {
                         dockManager.beginLiveDockDrag()
                         dockManager.liveDragStartCenter = dockManager.currentDockCenter()
                     }
@@ -1246,6 +1291,22 @@ public struct MultitaskDockSwiftView: View {
                     if let start {
                         dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
                         dockManager.persistDockCenterY(start.y + t.height)
+                    } else {
+                        // Original LiveContainer horizontal gestures:
+                        // - Swipe toward nearest edge: hide dock to side
+                        // - Swipe inward when hidden: show dock from hidden
+                        // - Long swipe across screen: snap dock to opposite side (left <-> right)
+                        let onRight = dockManager.isClassicOnRightSide
+                        let screenW = dockManager.keyWindow?.bounds.width ?? UIScreen.main.bounds.width
+                        if dockManager.isDockHidden {
+                            if (onRight && t.width < -16) || (!onRight && t.width > 16) {
+                                dockManager.showDockFromHidden()
+                            }
+                        } else if abs(t.width) > screenW * 0.35 {
+                            dockManager.setClassicDockSide(onRight: t.width > 0)
+                        } else if (onRight && t.width > 24) || (!onRight && t.width < -24) {
+                            dockManager.hideDockToSide()
+                        }
                     }
                 }
         )
@@ -1272,7 +1333,11 @@ public struct MultitaskDockSwiftView: View {
         )
         .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
         .onTapGesture {
-            dockManager.toggleDockCollapse()
+            if dockManager.isDockHidden {
+                dockManager.showDockFromHidden()
+            } else {
+                dockManager.toggleDockCollapse()
+            }
         }
     }
 

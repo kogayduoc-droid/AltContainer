@@ -78,12 +78,6 @@ final class LCFolderStore: ObservableObject {
             addApp(key: draggedKey, toFolderId: existing.id)
         } else {
             createFolder(name: targetName, appKeys: [targetKey, draggedKey])
-            lcNotify(
-                title: lcUI("notif_folder_title"),
-                body: lcUI("notif_folder_body"),
-                systemIcon: "folder.fill",
-                accent: .orange
-            )
         }
     }
 
