@@ -407,12 +407,13 @@ enum LCHostOrientationLock {
             return CGRect(x: x, y: y, width: w, height: h)
         }
         if isCollapsed {
-            // Visual-only slim pill on the right edge (isUserInteractionEnabled = false);
-            // UIScreenEdgePanGestureRecognizer handles edge swipes with zero touch blocking!
-            let size = CGSize(width: 18, height: 72)
-            let x = bounds.width - max(safeRight, 2) - size.width
-            let y = (bounds.height - size.height) / 2
-            return CGRect(x: x, y: y, width: size.width, height: size.height)
+            // Sleek always-visible 44x44 floating pop-up button on the right edge;
+            // tapping it expands the drawer symmetrically outward from both top & bottom ends!
+            let size = CGSize(width: 44, height: 44)
+            let margin: CGFloat = 10
+            let x = bounds.width - max(safeRight, margin) - size.width - 2
+            let y = min(max(centerY - size.height / 2, 20), max(20, bounds.height - size.height - 20))
+            return CGRect(x: max(margin, x), y: y, width: size.width, height: size.height)
         }
         let drawerHeight: CGFloat
         if dockPanelMode == .actions && !isActionsBookmarksExpanded {
@@ -532,19 +533,12 @@ enum LCHostOrientationLock {
     }
 
     @objc private func handleRightEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard isVisible else { return }
+        guard isVisible, isClassicOriginalDock, isDockHidden, isClassicOnRightSide else { return }
         guard gesture.state == .changed || gesture.state == .ended else { return }
         let tx = gesture.translation(in: gesture.view).x
-        if isClassicOriginalDock {
-            if isDockHidden && isClassicOnRightSide && tx < -18 {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                showDockFromHidden()
-            }
-            return
-        }
-        if isCollapsed && tx < -18 {
+        if tx < -18 {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            setDockCollapsed(false)
+            showDockFromHidden()
         }
     }
 
@@ -560,10 +554,7 @@ enum LCHostOrientationLock {
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === rightEdgePanGesture {
-            if isClassicOriginalDock {
-                return isVisible && isDockHidden && isClassicOnRightSide
-            }
-            return isVisible && isCollapsed
+            return isVisible && isClassicOriginalDock && isDockHidden && isClassicOnRightSide
         }
         if gestureRecognizer === leftEdgePanGesture {
             return isVisible && isClassicOriginalDock && isDockHidden && !isClassicOnRightSide
@@ -593,8 +584,7 @@ enum LCHostOrientationLock {
     func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController else { return }
         guard liveDragStartFrame == nil else { return }
-        // While collapsed in new edge-swipe mode, pass ALL touches straight through to apps beneath!
-        hostingController.view.isUserInteractionEnabled = (!isCollapsed || isClassicOriginalDock)
+        hostingController.view.isUserInteractionEnabled = true
         let newFrame = calculateSideBarFrame()
         applyNewFrame(newFrame, for: hostingController, animated: animated)
         if let keyWindow = self.keyWindow {
@@ -672,7 +662,7 @@ enum LCHostOrientationLock {
             }
             
             hostingController.view.frame = self.calculateSideBarFrame()
-            hostingController.view.isUserInteractionEnabled = (!self.isCollapsed || self.isClassicOriginalDock)
+            hostingController.view.isUserInteractionEnabled = true
             self.installOutsideTapGestureIfNeeded()
             keyWindow.bringSubviewToFront(hostingController.view)
             self.refreshActiveStates()
@@ -1404,27 +1394,48 @@ public struct MultitaskDockSwiftView: View {
         scheduleHandleDim()
     }
 
-    /// Sleek visual-only pill on the right edge (touch pass-through;
-    /// UIScreenEdgePanGestureRecognizer opens the drawer with zero touch blocking).
+    /// Always-visible sleek floating pop-up button on the right edge.
+    /// Tapping it smoothly expands the vertical drawer outward from BOTH top & bottom ends!
     private var collapsedSideHandleBar: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            Capsule()
-                .fill(Color.white.opacity(handleLit ? 0.85 : 0.35))
-                .frame(width: 4.5, height: 54)
-                .shadow(color: .black.opacity(handleLit ? 0.45 : 0.2), radius: 3, x: -1, y: 0)
-                .padding(.trailing, 4)
+        let hasActiveApp = dockManager.apps.contains { dockManager.isAppActive($0) }
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            dockManager.setDockCollapsed(false)
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Circle()
+                    .fill(Color.black.opacity(0.68))
+                    .frame(width: 42, height: 42)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9)
+                    }
+                    .shadow(color: .black.opacity(0.38), radius: 8, y: 3)
+                    .overlay {
+                        Image(systemName: "square.grid.2x2.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.95))
+                    }
+
+                if hasActiveApp {
+                    Circle()
+                        .fill(Color(red: 48/255, green: 209/255, blue: 88/255))
+                        .frame(width: 9, height: 9)
+                        .overlay {
+                            Circle().stroke(Color.black.opacity(0.6), lineWidth: 1.2)
+                        }
+                        .offset(x: -1, y: 1)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Circle())
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .allowsHitTesting(false)
-        .animation(.easeOut(duration: 0.45), value: handleLit)
-        .onAppear { scheduleHandleDim() }
+        .buttonStyle(.plain)
+        .transition(.scale(scale: 0.5, anchor: .center).combined(with: .opacity))
     }
 
-    /// Vertical drawer along the right edge, centred on the pill's
-    /// centreY: segment toggle, scrollable list of ALL apps
-    /// (active/minimized/stopped) with Minimize/Restore + Close All
-    /// controls, Settings gear, grip handle.
+    /// Vertical drawer along the right edge, expanding symmetrically outward from
+    /// both top & bottom ends around the floating pop-up button's center.
     private var expandedVerticalDrawerBar: some View {
         let isMaxVisible = dockManager.hasMaximizedVisibleWindow()
         return VStack(spacing: 6) {
@@ -1446,7 +1457,7 @@ public struct MultitaskDockSwiftView: View {
 
             gearButton
 
-            // Horizontal collapse handle at the bottom (tap or swipe right to collapse)
+            // Horizontal collapse handle at the bottom (tap to close back to floating pop-up)
             Capsule()
                 .fill(Color.white.opacity(0.45))
                 .frame(width: 24, height: 4)
@@ -1468,16 +1479,10 @@ public struct MultitaskDockSwiftView: View {
         }
         .shadow(color: .black.opacity(0.38), radius: 16, y: 6)
         .animation(.easeOut(duration: 0.22), value: dockManager.dockPanelMode)
-        .gesture(
-            DragGesture(minimumDistance: 14)
-                .onEnded { value in
-                    // Swipe right collapses back to the fixed pill.
-                    if value.translation.width > 70 && abs(value.translation.height) < 36 {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        dockManager.setDockCollapsed(true)
-                    }
-                }
-        )
+        .transition(.asymmetric(
+            insertion: .scale(scale: 0.25, anchor: .center).combined(with: .opacity),
+            removal: .scale(scale: 0.25, anchor: .center).combined(with: .opacity)
+        ))
     }
 
     /// Two-segment switch between the app slider and the quick-actions panel.

@@ -761,16 +761,22 @@ struct LCSpringBoardView: View {
                         }
                     }
                     .frame(width: rect.width, height: placement.isWidget ? widgetExactH : rect.height)
+                    // Rigidly bond icon + label as a single layer so they NEVER split apart during drag!
+                    .compositingGroup()
                     .scaleEffect(isDragged ? 1.09 : (stackTargetId == placement.id ? 1.12 : 1.0))
                     .rotationEffect(.degrees(isDragged ? dragTiltAngle : 0))
                     .shadow(color: isDragged ? .black.opacity(0.40) : .clear, radius: isDragged ? 18 : 0, y: isDragged ? 10 : 0)
                     .position(x: posX, y: posY)
                     // Apps/folders always sit above widgets so an app can never be hidden under a GIF widget
                     .zIndex(isDragged ? 100 : (placement.isWidget ? 1 : 2))
-                    // 1:1 instant tracking under finger while dragged (zero freeze/lag); smooth spring braking for reflowing items
-                    .animation(isDragged ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: posX)
-                    .animation(isDragged ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: posY)
-                    .animation(.spring(response: 0.24, dampingFraction: 0.80), value: isDragged)
+                    // Disable ALL inherited SwiftUI transactions on the actively dragged item so icon+label track 1:1 with zero detachment;
+                    // non-dragged items smoothly spring-glide out of the way.
+                    .transaction { tx in
+                        if isDragged {
+                            tx.animation = nil
+                        }
+                    }
+                    .animation(isDragged ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: placement)
                     .animation(.spring(response: 0.22, dampingFraction: 0.78), value: stackTargetId)
                     .lcGridDrag(
                         enabled: isEditing,

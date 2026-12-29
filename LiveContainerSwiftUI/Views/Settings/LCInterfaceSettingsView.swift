@@ -75,7 +75,7 @@ struct LCInterfaceSettingsView: View {
             if uiStyle == "classic" {
                 Section {
                     Picker("Thanh điều hướng", selection: $classicDockStyle) {
-                        Text("Mới (Vuốt cạnh)").tag("new")
+                        Text("Mới (Pop-up)").tag("new")
                         Text("Cũ (Bản gốc)").tag("old")
                     }
                     .pickerStyle(.segmented)
