@@ -121,6 +121,7 @@ struct LCSpringBoardView: View {
         case sources
         case tweaks
         case widgetGallery
+        case adjustWidgetMedia(String)
         case appSettings(LCAppModel)
 
         var id: String {
@@ -130,6 +131,7 @@ struct LCSpringBoardView: View {
             case .sources: return "sources"
             case .tweaks: return "tweaks"
             case .widgetGallery: return "widgetGallery"
+            case .adjustWidgetMedia(let wid): return "adjust-\(wid)"
             case .appSettings(let app): return "app-\(app.appInfo.relativeBundlePath ?? app.displayName)"
             }
         }
@@ -870,16 +872,23 @@ struct LCSpringBoardView: View {
     private func updateHomeDrag(key: String, location: CGPoint) {
         if homeDraggingKey == nil {
             homeDraggingKey = key
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             if !isEditing {
                 isEditing = true
             }
         }
         homeDragLocation = location
+        let pageCells = homeCellFrames.filter { ($0.key / 100000) == page }
         let hovered: Int?
-        if let rawKey = homeCellFrames
+        if let rawKey = pageCells
             .filter({ $0.value.contains(location) })
             .min(by: { $0.value.width * $0.value.height < $1.value.width * $1.value.height })?.key {
             hovered = rawKey % 100000
+        } else if let nearest = pageCells
+            .map({ ($0.key, hypot($0.value.midX - location.x, $0.value.midY - location.y)) })
+            .filter({ $0.1 < 56 })
+            .min(by: { $0.1 < $1.1 })?.0 {
+            hovered = nearest % 100000
         } else {
             hovered = nil
         }
@@ -1545,6 +1554,11 @@ struct LCSpringBoardView: View {
                 } label: {
                     Label(lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled")
                 }
+                Button {
+                    activeSheet = .adjustWidgetMedia(w.id)
+                } label: {
+                    Label(lcUI("widget_adjust_media"), systemImage: "crop")
+                }
             }
             Button {
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
@@ -1936,7 +1950,7 @@ struct LCSpringBoardView: View {
                 .animation(.spring(response: 0.2, dampingFraction: 0.7), value: draggingStackHoverId)
                 .opacity(homeDraggingKey == key ? 0.25 : 1.0)
                 .lcHomeCellFrame(page: pageIndex, index: gridIndex)
-                .lcHomeDrag(enabled: true, gesture: homeDragGesture(key: key))
+                .lcHomeDrag(enabled: isEditing, gesture: homeDragGesture(key: key))
                 .onDrop(of: [.text], delegate: LCAppGridDropDelegate(
                     targetSlotKey: homeSlotKey(forAppKey: key),
                     targetAppKey: key,
@@ -1962,7 +1976,7 @@ struct LCSpringBoardView: View {
             folderTile(folder, index: index, gridIndex: gridIndex)
                 .opacity(homeDraggingKey == folderSlotKey(folder.id) ? 0.25 : 1.0)
                 .lcHomeCellFrame(page: pageIndex, index: gridIndex)
-                .lcHomeDrag(enabled: true, gesture: homeDragGesture(key: folderSlotKey(folder.id)))
+                .lcHomeDrag(enabled: isEditing, gesture: homeDragGesture(key: folderSlotKey(folder.id)))
         case .empty:
             emptyDropCell(gridIndex: gridIndex, pageIndex: pageIndex)
         }
@@ -2588,6 +2602,8 @@ struct LCSpringBoardView: View {
             })
         case .widgetGallery:
             LCWidgetGallerySheet()
+        case .adjustWidgetMedia(let wid):
+            LCMediaWidgetAdjustSheet(widgetId: wid)
         case .sources:
             sheetHost(showDoneOverlay: true) {
                 LCSourcesView()
@@ -3538,7 +3554,7 @@ private extension View {
     @ViewBuilder
     func lcHomeDrag<G: Gesture>(enabled: Bool, gesture: G) -> some View {
         if enabled {
-            self.gesture(gesture)
+            self.highPriorityGesture(gesture)
         } else {
             self
         }

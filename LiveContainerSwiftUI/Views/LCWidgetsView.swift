@@ -71,6 +71,10 @@ struct LCWidgetItem: Codable, Identifiable, Equatable {
     var mediaFile: String?
     var mediaType: String?
     var mediaVersion: Int?
+    var mediaFitMode: String?   // "fill" (default) or "fit"
+    var mediaZoom: Double?      // 0.5 ... 2.5 (default 1.0)
+    var mediaOffsetX: Double?   // -1.0 ... 1.0 (fraction of width)
+    var mediaOffsetY: Double?   // -1.0 ... 1.0 (fraction of height)
 }
 
 final class LCWidgetStore: ObservableObject {
@@ -105,6 +109,15 @@ final class LCWidgetStore: ObservableObject {
     func addWidget(kind: LCWidgetKind, size: LCWidgetSize) {
         let item = LCWidgetItem(id: "w-\(UUID().uuidString)", kind: kind, size: size)
         widgets.append(item)
+        save()
+    }
+
+    func updateMediaLayout(for widgetId: String, fitMode: String, zoom: Double, offsetX: Double, offsetY: Double) {
+        guard let idx = widgets.firstIndex(where: { $0.id == widgetId }) else { return }
+        widgets[idx].mediaFitMode = fitMode
+        widgets[idx].mediaZoom = zoom
+        widgets[idx].mediaOffsetX = offsetX
+        widgets[idx].mediaOffsetY = offsetY
         save()
     }
 
@@ -431,10 +444,16 @@ struct LCHomeWidgetView: View {
         }
     }
 
-    // 1. Media Widget (Photo / GIF / Short Video)
+    // 1. Media Widget (Photo / GIF / Short Video) with custom Fit/Fill, Zoom & Position
     private var mediaWidget: some View {
         let url = item.mediaFile.flatMap { LCWallpaperManager.currentWallpaperURL(filename: $0) }
+        let isFit = (item.mediaFitMode == "fit")
+        let zoom = CGFloat(min(max(item.mediaZoom ?? 1.0, 0.5), 2.5))
+        let offX = CGFloat(min(max(item.mediaOffsetX ?? 0.0, -1.0), 1.0))
+        let offY = CGFloat(min(max(item.mediaOffsetY ?? 0.0, -1.0), 1.0))
+
         return ZStack {
+            Color.black.opacity(0.85)
             if let url {
                 GeometryReader { geo in
                     Group {
@@ -445,11 +464,20 @@ struct LCHomeWidgetView: View {
                             LCAnimatedGIFWallpaperView(url: url)
                                 .id("wgif-\(item.id)-\(item.mediaVersion ?? 0)")
                         } else if let img = UIImage(contentsOfFile: url.path) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
+                            if isFit {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFit()
+                            } else {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                            }
                         }
                     }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .scaleEffect(zoom)
+                    .offset(x: offX * geo.size.width * 0.5, y: offY * geo.size.height * 0.5)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
                 }
@@ -826,6 +854,17 @@ struct LCWidgetGallerySheet: View {
                                 .disabled(index == store.widgets.count - 1)
                                 .accessibilityLabel(Text(lcUI("move_down")))
 
+                                if w.kind == .media {
+                                    NavigationLink {
+                                        LCMediaWidgetAdjustView(widgetId: w.id)
+                                    } label: {
+                                        Image(systemName: "crop")
+                                            .foregroundColor(.accentColor)
+                                            .font(.system(size: 16, weight: .semibold))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
                                 Button(role: .destructive) {
                                     withAnimation { store.removeWidget(id: w.id) }
                                 } label: {
@@ -911,6 +950,158 @@ struct LCWidgetGallerySheet: View {
                         .font(.system(size: 16, weight: .semibold))
                 }
             }
+        }
+        .navigationViewStyle(.stack)
+    }
+}
+
+// MARK: - Media Widget Image Ratio / Zoom / Position Editor
+
+struct LCMediaWidgetAdjustView: View {
+    let widgetId: String
+    @ObservedObject private var store = LCWidgetStore.shared
+
+    @State private var fitMode: String = "fill"
+    @State private var zoom: Double = 1.0
+    @State private var offsetX: Double = 0.0
+    @State private var offsetY: Double = 0.0
+    @State private var dragStartOffset: CGSize = .zero
+
+    private var item: LCWidgetItem? {
+        store.widgets.first(where: { $0.id == widgetId })
+    }
+
+    var body: some View {
+        Form {
+            if let item {
+                Section {
+                    HStack {
+                        Spacer()
+                        LCHomeWidgetView(item: item, isEditing: false, jiggleAngle: 0, onRemove: {})
+                            .frame(width: item.size == .medium ? 310 : 156)
+                            .gesture(
+                                DragGesture(minimumDistance: 2)
+                                    .onChanged { value in
+                                        let w: CGFloat = item.size == .medium ? 310 : 156
+                                        let h: CGFloat = 146
+                                        let nx = Double(dragStartOffset.width) + Double(value.translation.width / (w * 0.5))
+                                        let ny = Double(dragStartOffset.height) + Double(value.translation.height / (h * 0.5))
+                                        offsetX = min(max(nx, -1.0), 1.0)
+                                        offsetY = min(max(ny, -1.0), 1.0)
+                                        persist()
+                                    }
+                                    .onEnded { _ in
+                                        dragStartOffset = CGSize(width: offsetX, height: offsetY)
+                                    }
+                            )
+                        Spacer()
+                    }
+                    .padding(.vertical, 8)
+                    .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    Picker(lcUI("widget_adjust_media"), selection: $fitMode) {
+                        Text(lcUI("widget_media_fill")).tag("fill")
+                        Text(lcUI("widget_media_fit")).tag("fit")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: fitMode) { _ in persist() }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(lcUI("widget_media_zoom"))
+                            Spacer()
+                            Text("\(Int(round(zoom * 100)))%")
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $zoom, in: 0.5...2.5, step: 0.05)
+                            .onChange(of: zoom) { _ in persist() }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(lcUI("widget_media_pos_x"))
+                            Spacer()
+                            Text("\(Int(round(offsetX * 100)))%")
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $offsetX, in: -1.0...1.0, step: 0.02)
+                            .onChange(of: offsetX) { _ in
+                                dragStartOffset.width = offsetX
+                                persist()
+                            }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(lcUI("widget_media_pos_y"))
+                            Spacer()
+                            Text("\(Int(round(offsetY * 100)))%")
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $offsetY, in: -1.0...1.0, step: 0.02)
+                            .onChange(of: offsetY) { _ in
+                                dragStartOffset.height = offsetY
+                                persist()
+                            }
+                    }
+                }
+
+                Section {
+                    Button {
+                        LCWidgetMediaPickerPresenter.shared.presentPicker(for: widgetId)
+                    } label: {
+                        Label(lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled")
+                    }
+
+                    Button(role: .destructive) {
+                        fitMode = "fill"
+                        zoom = 1.0
+                        offsetX = 0.0
+                        offsetY = 0.0
+                        dragStartOffset = .zero
+                        persist()
+                    } label: {
+                        Label(lcUI("widget_media_reset"), systemImage: "arrow.counterclockwise")
+                    }
+                }
+            }
+        }
+        .navigationTitle(lcUI("widget_adjust_media"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let item {
+                fitMode = item.mediaFitMode ?? "fill"
+                zoom = item.mediaZoom ?? 1.0
+                offsetX = item.mediaOffsetX ?? 0.0
+                offsetY = item.mediaOffsetY ?? 0.0
+                dragStartOffset = CGSize(width: offsetX, height: offsetY)
+            }
+        }
+    }
+
+    private func persist() {
+        store.updateMediaLayout(for: widgetId, fitMode: fitMode, zoom: zoom, offsetX: offsetX, offsetY: offsetY)
+    }
+}
+
+struct LCMediaWidgetAdjustSheet: View {
+    let widgetId: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            LCMediaWidgetAdjustView(widgetId: widgetId)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(lcUI("done")) { dismiss() }
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                }
         }
         .navigationViewStyle(.stack)
     }

@@ -134,113 +134,22 @@ extension Notification.Name {
     static let lcMultitaskWindowsVisibilityChanged = Notification.Name("LCMultitaskWindowsVisibilityChanged")
 }
 
-/// Device-orientation lock (host scene + AppDelegate mask). When locked, the
-/// host window scene -- and therefore every guest scene following it -- stays
-/// in the orientation captured when the lock was enabled.
+/// Orientation lock removed per user request; kept always unlocked while still
+/// starting device-orientation notifications for dock layout observers.
 enum LCHostOrientationLock {
-    private static let enabledKey = "LCiOS18RotationLockEnabled"
-    private static let orientationKey = "LCiOS18RotationLockedOrientation"
-    private static var observerToken: NSObjectProtocol?
-    private static var isEnforcing = false
-
-    static var isLocked: Bool {
-        LCUtils.appGroupUserDefault.bool(forKey: enabledKey)
-    }
-
-    /// Orientation captured when the lock was enabled (nil when unlocked).
-    static var lockedOrientation: UIInterfaceOrientation? {
-        guard isLocked else { return nil }
-        return UIInterfaceOrientation(rawValue: LCUtils.appGroupUserDefault.integer(forKey: orientationKey))
-    }
-
-    /// Device orientation matching the locked interface orientation (raw
-    /// values coincide for portrait/portraitUpsideDown/landscapeRight/
-    /// landscapeLeft), for guest-scene settings.
-    static var lockedDeviceOrientation: UIDeviceOrientation? {
-        lockedOrientation.flatMap { UIDeviceOrientation(rawValue: $0.rawValue) }
-    }
+    static var isLocked: Bool { false }
+    static var lockedOrientation: UIInterfaceOrientation? { nil }
+    static var lockedDeviceOrientation: UIDeviceOrientation? { nil }
+    static var orientationMask: UIInterfaceOrientationMask { .allButUpsideDown }
 
     @discardableResult
-    static func toggle() -> Bool {
-        let defaults = LCUtils.appGroupUserDefault
-        if isLocked {
-            defaults.set(false, forKey: enabledKey)
-        } else {
-            let current = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .first(where: { $0.keyWindow != nil })?.interfaceOrientation ?? .portrait
-            defaults.set(true, forKey: enabledKey)
-            defaults.set(current.rawValue, forKey: orientationKey)
-        }
-        enforce()
-        return isLocked
-    }
+    static func toggle() -> Bool { false }
+    static func apply() {}
+    static func enforce() {}
 
-    static var orientationMask: UIInterfaceOrientationMask {
-        guard let orientation = lockedOrientation else {
-            return .allButUpsideDown
-        }
-        switch orientation {
-        case .landscapeLeft: return .landscapeLeft
-        case .landscapeRight: return .landscapeRight
-        case .portraitUpsideDown: return .portraitUpsideDown
-        default: return .portrait
-        }
-    }
-
-    static func apply() {
-        let mask = orientationMask
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            if #available(iOS 16.0, *) {
-                scene.requestGeometryUpdate(UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)) { error in
-                    NSLog("[LC] Rotation lock geometry update failed: %@", error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    /// Make reality match the setting: geometry update on every scene,
-    /// and — while locked — force the reported device orientation back
-    /// to the locked one if the system rotated anyway. The delegate mask
-    /// alone is not honoured reliably (SwiftUI host scene with a custom
-    /// SceneDelegate, plus guest scenes following the physical device
-    /// orientation in their scene settings), so this re-asserts the lock
-    /// on every physical rotation. When unlocked it just releases the
-    /// geometry constraint.
-    static func enforce() {
-        guard let locked = lockedOrientation else {
-            apply()
-            return
-        }
-        guard !isEnforcing else { return }
-        isEnforcing = true
-        defer { isEnforcing = false }
-        apply()
-        let deviceOrientation = UIDevice.current.orientation
-        switch deviceOrientation {
-        case .portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight:
-            if deviceOrientation.rawValue != locked.rawValue {
-                UIDevice.current.setValue(NSNumber(value: locked.rawValue), forKey: "orientation")
-            }
-        default:
-            break
-        }
-    }
-
-    /// Start observing physical rotations and re-assert the lock after
-    /// each one. Also begins device-orientation notifications (nothing
-    /// else in the app does), which the dock's orientation observer
-    /// relies on too.
     static func install() {
-        guard observerToken == nil else { return }
+        LCUtils.appGroupUserDefault.set(false, forKey: "LCiOS18RotationLockEnabled")
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        observerToken = NotificationCenter.default.addObserver(
-            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
-        ) { _ in
-            if LCHostOrientationLock.isLocked {
-                LCHostOrientationLock.enforce()
-            }
-        }
     }
 }
 
@@ -255,9 +164,23 @@ enum LCHostOrientationLock {
     @Published var settingsChanged: Bool = false
     @Published var activeStateVersion: Int = 0
     /// Expanded-drawer content: app slider, or the merged quick-actions panel
-    /// (Install IPA / Bookmarks / Sources / Tweaks / Rotation Lock).
-    @Published var dockPanelMode: DockPanelMode = .apps
-    @Published var isActionsBookmarksExpanded: Bool = false
+    /// (Install IPA / Bookmarks / Sources / Tweaks).
+    @Published var dockPanelMode: DockPanelMode = .apps {
+        didSet {
+            guard oldValue != dockPanelMode else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.updateDockFrame(animated: true)
+            }
+        }
+    }
+    @Published var isActionsBookmarksExpanded: Bool = false {
+        didSet {
+            guard oldValue != isActionsBookmarksExpanded else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.updateDockFrame(animated: true)
+            }
+        }
+    }
 
     enum DockPanelMode: Equatable {
         case apps
@@ -447,9 +370,15 @@ enum LCHostOrientationLock {
         // — at 62% the fixed controls (segment, buttons, gear, grip)
         // would squeeze the app list's scroll area to zero height and
         // the apps would disappear.
-        let drawerHeight: CGFloat = bounds.height < bounds.width
-            ? min(bounds.height * 0.92, 560)
-            : min(bounds.height * 0.62, 560)
+        let drawerHeight: CGFloat
+        if dockPanelMode == .actions && !isActionsBookmarksExpanded {
+            // Compact height when viewing the Tools panel (4 tool icons + segment + gear + grip)
+            drawerHeight = min(330, bounds.height * 0.88)
+        } else {
+            drawerHeight = bounds.height < bounds.width
+                ? min(bounds.height * 0.92, 560)
+                : min(bounds.height * 0.62, 560)
+        }
         let size = CGSize(width: Constants.expandedBarWidth, height: drawerHeight)
         let margin: CGFloat = 10
         let x = bounds.width - max(safeRight, margin) - size.width - margin
@@ -546,7 +475,21 @@ enum LCHostOrientationLock {
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard isVisible, !isCollapsed, let hostView = hostingController?.view, let window = keyWindow else { return false }
-        return !hostView.frame.contains(touch.location(in: window))
+        let isOutside = !hostView.frame.contains(touch.location(in: window))
+        if isOutside {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isVisible, !self.isCollapsed else { return }
+                self.setDockCollapsed(true)
+            }
+        }
+        return isOutside
+    }
+
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        return true
     }
 
     private func updateDockFrame(animated: Bool = true) {
@@ -775,20 +718,28 @@ enum LCHostOrientationLock {
         let isHidden = view.isHidden || view.alpha < 0.1
         let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
-        
-        // when a fullscreen multitask app is brought to front, optionally hide other windows
-        if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") && isMaximized {
+
+        // Always hide other maximized/fullscreen windows when switching to a maximized app
+        // so the previous fullscreen app never peeks out around the edges.
+        if isMaximized {
+            MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
+            view.layer.borderWidth = 0
+        } else if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") {
             MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
         }
-        
+
         if isHidden {
             view.layer.removeAllAnimations()
             view.isHidden = true
             view.transform = .identity
-            let origFrame = view.frame
+            let targetFrame = isMaximized ? window.bounds : view.frame
             let pipManager = PiPManager.shared!
             if let decoratedVC = view._viewDelegate(), pipManager.isPiP(withDecoratedVC: decoratedVC) {
                 pipManager.stopPiP()
+            } else if isMaximized {
+                view.frame = targetFrame
+                view.alpha = 0
+                view.isHidden = false
             } else {
                 view.transform = CGAffineTransform(scaleX: 0.1, y: 0.1)
                 view.isHidden = false
@@ -796,10 +747,10 @@ enum LCHostOrientationLock {
                 view.frame.size = CGSize(width: smaller, height: smaller)
                 if let center { view.center = center }
             }
-            
+
             self.bringViewToFront(view, in: window)
             UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
+                withDuration: isMaximized ? 0.22 : Constants.standardAnimationDuration,
                 delay: 0,
                 usingSpringWithDamping: 1.0,
                 initialSpringVelocity: 0,
@@ -807,18 +758,27 @@ enum LCHostOrientationLock {
                 animations: {
                     view.alpha = 1.0
                     view.transform = .identity
-                    view.frame = origFrame
+                    view.frame = targetFrame
                 }
             )
+            if isMaximized {
+                decoratedVC?.updateVerticalConstraints()
+            }
         } else {
             bringViewToFront(view, in: window)
-            
-            UIView.animate(withDuration: Constants.shortAnimationDuration1, animations: {
-                let scale = Constants.bringToFrontScale
-                view.transform = CGAffineTransform(scaleX: scale, y: scale)
-            }) { _ in
-                UIView.animate(withDuration: Constants.shortAnimationDuration2) {
-                    view.transform = .identity
+            if isMaximized {
+                view.transform = .identity
+                view.frame = window.bounds
+                view.layer.borderWidth = 0
+                decoratedVC?.updateVerticalConstraints()
+            } else {
+                UIView.animate(withDuration: Constants.shortAnimationDuration1, animations: {
+                    let scale = Constants.bringToFrontScale
+                    view.transform = CGAffineTransform(scaleX: scale, y: scale)
+                }) { _ in
+                    UIView.animate(withDuration: Constants.shortAnimationDuration2) {
+                        view.transform = .identity
+                    }
                 }
             }
         }
@@ -949,7 +909,13 @@ enum LCHostOrientationLock {
     }
 
     /// Post a quick action for SpringBoard to handle (drawer actions panel).
+    /// Collapses the side drawer immediately and minimizes active pop-ups when switching to a tool.
     func postQuickAction(_ action: String, appKey: String? = nil) {
+        if action != "launchApp" {
+            minimizeAllWindows()
+        }
+        setDockCollapsed(true)
+        dockPanelMode = .apps
         var info: [AnyHashable: Any] = ["action": action]
         if let appKey = appKey {
             info["appKey"] = appKey
@@ -1435,7 +1401,6 @@ public struct MultitaskDockSwiftView: View {
                     actionButton(symbol: "wrench.and.screwdriver.fill", colors: [Color(red: 48/255, green: 209/255, blue: 88/255), Color(red: 28/255, green: 170/255, blue: 90/255)]) {
                         dockManager.postQuickAction("tweaks")
                     }
-                    rotationLockButton
                 }
             }
         }
@@ -1518,18 +1483,6 @@ public struct MultitaskDockSwiftView: View {
     private var gearButton: some View {
         actionButton(symbol: "gearshape.fill", colors: [Color(red: 199/255, green: 199/255, blue: 204/255), Color(red: 99/255, green: 99/255, blue: 102/255)]) {
             dockManager.postQuickAction("settings")
-        }
-    }
-
-    /// Rotation-lock toggle: locks the host (and guest) orientation to the
-    /// current one; tap again to unlock.
-    private var rotationLockButton: some View {
-        let locked = rotationLocked
-        return actionButton(symbol: locked ? "lock.fill" : "lock.open.fill",
-                            colors: locked
-                                ? [Color(red: 251/255, green: 191/255, blue: 36/255), Color(red: 217/255, green: 119/255, blue: 6/255)]
-                                : [Color(red: 148/255, green: 163/255, blue: 184/255), Color(red: 100/255, green: 116/255, blue: 139/255)]) {
-            rotationLocked = LCHostOrientationLock.toggle()
         }
     }
 
