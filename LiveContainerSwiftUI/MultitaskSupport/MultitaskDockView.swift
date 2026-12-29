@@ -518,7 +518,7 @@ enum LCHostOrientationLock {
         return true
     }
 
-    private func updateDockFrame(animated: Bool = true) {
+    func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController else { return }
         // While the pill is being dragged, the transform-driven live drag
         // owns the frame: resetting/animating it here (UserDefaults or

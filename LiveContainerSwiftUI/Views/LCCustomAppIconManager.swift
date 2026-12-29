@@ -42,7 +42,7 @@ final class LCCustomAppIconManager: ObservableObject {
     }
 
     static var iconsDirectory: URL? {
-        guard let base = LCUtils.appGroupPath() else { return nil }
+        guard let base = LCSharedUtils.appGroupPath() else { return nil }
         let dir = base.appendingPathComponent("LiveContainer/CustomAppIcons", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
