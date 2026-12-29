@@ -392,15 +392,17 @@ enum LCHostOrientationLock {
             return CGRect(x: max(4, x), y: y, width: w, height: h)
         }
         if isCollapsed {
-            let size = CGSize(width: Constants.collapsedBarWidth, height: Constants.minCollapsedHeight)
+            // Visual-only slim pill on the right edge (isUserInteractionEnabled = false);
+            // UIScreenEdgePanGestureRecognizer handles edge swipes with zero touch blocking!
+            let size = CGSize(width: 18, height: 72)
             let x = bounds.width - max(safeRight, 2) - size.width
-            let y = min(max(centerY - size.height / 2, 2), max(2, bounds.height - size.height - 2))
+            let y = (bounds.height - size.height) / 2
             return CGRect(x: x, y: y, width: size.width, height: size.height)
         }
         let drawerHeight: CGFloat
         if dockPanelMode == .actions && !isActionsBookmarksExpanded {
-            // Compact height when viewing the Tools panel (4 tool icons + segment + gear + grip)
-            drawerHeight = min(312, bounds.height * 0.88)
+            // Full height for Tools panel (segment pill + 4 tool icons + gear + grip) so neither end clips
+            drawerHeight = min(376, bounds.height * 0.90)
         } else {
             drawerHeight = bounds.height < bounds.width
                 ? min(bounds.height * 0.92, 560)
@@ -481,17 +483,28 @@ enum LCHostOrientationLock {
         updateDockFrame()
     }
 
-    // MARK: - Tap outside the expanded drawer to collapse it
+    // MARK: - Tap outside to collapse + Right-edge screen pan to open (zero touch blocking)
 
     private var outsideTapGesture: UITapGestureRecognizer?
+    private var rightEdgePanGesture: UIScreenEdgePanGestureRecognizer?
 
     private func installOutsideTapGestureIfNeeded() {
-        guard outsideTapGesture == nil, let window = keyWindow else { return }
-        let gesture = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap))
-        gesture.delegate = self
-        gesture.cancelsTouchesInView = false
-        window.addGestureRecognizer(gesture)
-        outsideTapGesture = gesture
+        guard let window = keyWindow else { return }
+        if outsideTapGesture == nil {
+            let gesture = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap))
+            gesture.delegate = self
+            gesture.cancelsTouchesInView = false
+            window.addGestureRecognizer(gesture)
+            outsideTapGesture = gesture
+        }
+        if rightEdgePanGesture == nil {
+            let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleRightEdgePan(_:)))
+            edgePan.edges = .right
+            edgePan.delegate = self
+            edgePan.cancelsTouchesInView = false
+            window.addGestureRecognizer(edgePan)
+            rightEdgePanGesture = edgePan
+        }
     }
 
     @objc private func handleOutsideTap() {
@@ -500,7 +513,20 @@ enum LCHostOrientationLock {
         }
     }
 
+    @objc private func handleRightEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard isVisible, isCollapsed, !isClassicOriginalDock else { return }
+        guard gesture.state == .changed || gesture.state == .ended else { return }
+        let tx = gesture.translation(in: gesture.view).x
+        if tx < -18 {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            setDockCollapsed(false)
+        }
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === rightEdgePanGesture {
+            return isVisible && isCollapsed && !isClassicOriginalDock
+        }
         guard isVisible, !isCollapsed, let hostView = hostingController?.view, let window = keyWindow else { return false }
         let isOutside = !hostView.frame.contains(touch.location(in: window))
         if isOutside {
@@ -521,10 +547,9 @@ enum LCHostOrientationLock {
 
     func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController else { return }
-        // While the pill is being dragged, the transform-driven live drag
-        // owns the frame: resetting/animating it here (UserDefaults or
-        // rotation observers fire often) is what made dragging jitter.
         guard liveDragStartFrame == nil else { return }
+        // While collapsed in new edge-swipe mode, pass ALL touches straight through to apps beneath!
+        hostingController.view.isUserInteractionEnabled = (!isCollapsed || isClassicOriginalDock)
         let newFrame = calculateSideBarFrame()
         applyNewFrame(newFrame, for: hostingController, animated: animated)
         if let keyWindow = self.keyWindow {
@@ -602,6 +627,7 @@ enum LCHostOrientationLock {
             }
             
             hostingController.view.frame = self.calculateSideBarFrame()
+            hostingController.view.isUserInteractionEnabled = (!self.isCollapsed || self.isClassicOriginalDock)
             self.installOutsideTapGestureIfNeeded()
             keyWindow.bringSubviewToFront(hostingController.view)
             self.refreshActiveStates()
@@ -1313,57 +1339,20 @@ public struct MultitaskDockSwiftView: View {
         scheduleHandleDim()
     }
 
-    /// Slim vertical pill on the right edge (visual capsule 4.5x54 in a
-    /// generous 76x180 hitbox) so swiping left into the screen opens effortlessly.
+    /// Sleek visual-only pill on the right edge (touch pass-through;
+    /// UIScreenEdgePanGestureRecognizer opens the drawer with zero touch blocking).
     private var collapsedSideHandleBar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             Capsule()
-                .fill(Color.white.opacity(handleLit ? 0.92 : 0.35))
+                .fill(Color.white.opacity(handleLit ? 0.85 : 0.35))
                 .frame(width: 4.5, height: 54)
                 .shadow(color: .black.opacity(handleLit ? 0.45 : 0.2), radius: 3, x: -1, y: 0)
-                .padding(.trailing, 5)
+                .padding(.trailing, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white.opacity(0.001))
-        .contentShape(Rectangle())
+        .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.45), value: handleLit)
-        .onLongPressGesture(minimumDuration: 0.5) {
-            dockManager.resetDockPosition()
-        }
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !handleLit {
-                        lightHandle()
-                    }
-                    let t = value.translation
-                    // Begin vertical slide only for clearly vertical drags so leftward swipes open cleanly.
-                    if dockManager.liveDragStartCenter == nil,
-                       abs(t.height) > 8 && abs(t.height) > abs(t.width) * 1.35 {
-                        dockManager.beginLiveDockDrag()
-                        dockManager.liveDragStartCenter = dockManager.currentDockCenter()
-                    }
-                    if let start = dockManager.liveDragStartCenter {
-                        dockManager.updateLiveDockDrag(toCenterY: start.y + t.height)
-                    }
-                }
-                .onEnded { value in
-                    lightHandle()
-                    let t = value.translation
-                    let start = dockManager.liveDragStartCenter
-                    dockManager.liveDragStartCenter = nil
-                    if let start = start {
-                        dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
-                        dockManager.persistDockCenterY(start.y + t.height)
-                    }
-                    // Responsive leftward swipe/flick into the screen opens the drawer.
-                    if t.width < -24 && abs(t.height) < 44 {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        dockManager.setDockCollapsed(false)
-                    }
-                }
-        )
         .onAppear { scheduleHandleDim() }
     }
 

@@ -278,10 +278,11 @@ final class LCBookmarkStore: ObservableObject {
 struct LCAppRowIconView: View {
     let model: LCAppModel
     var size: CGFloat = 34
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
 
     var body: some View {
         Group {
-            if let uiImg = model.appInfo.iconIsDarkIcon(false) {
+            if let uiImg = model.appInfo.iconIsDarkIcon(darkModeIcon) {
                 Image(uiImage: uiImg)
                     .resizable()
                     .scaledToFill()

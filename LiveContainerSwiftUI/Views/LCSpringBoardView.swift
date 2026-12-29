@@ -183,6 +183,7 @@ struct LCSpringBoardView: View {
     // Brand-new iOS 18 2D free-placement grid store (apps, folders, widgets & GIFs)
     @ObservedObject private var gridStore = LCHomeGridStore.shared
     @ObservedObject private var customIconManager = LCCustomAppIconManager.shared
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
 
     // 2D Edit-mode drag state
     @State private var draggingItemId: String? = nil
@@ -196,6 +197,7 @@ struct LCSpringBoardView: View {
     @State private var stackHoverSince: Date? = nil
     @State private var edgeFlipDir: Int = 0
     @State private var edgeFlipSince: Date? = nil
+    @State private var lastEdgeFlipAt: Date = .distantPast
     @State private var dragExtraPage: Bool = false
 
     // Physical phone orientation -> rotates app icons only without rotating the whole page
@@ -588,47 +590,17 @@ struct LCSpringBoardView: View {
         }
     }
 
-    // MARK: - Wallpaper
+    // MARK: - Wallpaper (Isolated Equatable Backdrop — Zero Flicker & Zero Edit Lag)
 
     private var wallpaperLayer: some View {
-        let customURL = LCWallpaperManager.currentWallpaperURL(filename: wallpaperFile)
-
-        return ZStack {
-            LinearGradient(
-                colors: isDark
-                    ? [Color(red: 0.05, green: 0.08, blue: 0.20), Color(red: 0.01, green: 0.02, blue: 0.08)]
-                    : [Color(red: 0.73, green: 0.90, blue: 0.99), Color(red: 0.89, green: 0.91, blue: 0.94)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            GeometryReader { geo in
-                Group {
-                    if wallpaperType == "video", let customURL {
-                        LCVideoWallpaperView(url: customURL)
-                            .id("video-\(wallpaperVersion)-\(wallpaperFile)")
-                    } else if wallpaperType == "gif", let customURL {
-                        LCAnimatedGIFWallpaperView(url: customURL)
-                            .id("gif-\(wallpaperVersion)-\(wallpaperFile)")
-                    } else if wallpaperType == "image", let customURL, let uiImg = UIImage(contentsOfFile: customURL.path) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Image(isDark ? "LCWallpaperDark" : "LCWallpaperLight")
-                            .resizable()
-                            .scaledToFill()
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-            }
-
-            Color.black
-                .opacity(dimWallpaper ? 0.48 : 0.14)
-                .animation(.easeInOut(duration: 0.3), value: dimWallpaper)
-        }
-        .ignoresSafeArea()
+        LCWallpaperBackdropView(
+            isDark: isDark,
+            dimWallpaper: dimWallpaper,
+            wallpaperType: wallpaperType,
+            wallpaperFile: wallpaperFile,
+            wallpaperVersion: wallpaperVersion
+        )
+        .equatable()
     }
 
     // MARK: - Top Bar (iPhone Edit Mode: + Widget & Done, plus Install Progress)
@@ -793,29 +765,48 @@ struct LCSpringBoardView: View {
                     .position(x: posX, y: posY)
                     // Apps/folders always sit above widgets so an app can never be hidden under a GIF widget
                     .zIndex(isDragged ? 100 : (placement.isWidget ? 1 : 2))
-                    // Smooth braking / critically-damped springs: silky follow & hydraulic deceleration on up/down reflow
-                    .animation(
-                        isDragged
-                            ? .interactiveSpring(response: 0.16, dampingFraction: 0.92, blendDuration: 0.08)
-                            : .spring(response: 0.42, dampingFraction: 0.88),
-                        value: posX
+                    // 1:1 instant tracking under finger while dragged (zero freeze/lag); smooth spring braking for reflowing items
+                    .animation(isDragged ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: posX)
+                    .animation(isDragged ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: posY)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.80), value: isDragged)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: stackTargetId)
+                    .lcGridDrag(
+                        enabled: isEditing,
+                        gesture: DragGesture(minimumDistance: 5, coordinateSpace: .named(coordSpace))
+                            .onChanged { value in
+                                handleGridDragChanged(
+                                    placementId: placement.id,
+                                    rect: rect,
+                                    value: value,
+                                    pageIndex: pageIndex,
+                                    pageWidth: geo.size.width,
+                                    padX: padX,
+                                    padTop: padTop,
+                                    cellW: cellW,
+                                    cellH: cellH,
+                                    colGap: colGap,
+                                    rowGap: rowGap,
+                                    cols: cols,
+                                    rows: rows
+                                )
+                            }
+                            .onEnded { _ in
+                                handleGridDragEnded(
+                                    placementId: placement.id,
+                                    pageIndex: pageIndex,
+                                    cols: cols,
+                                    rows: rows
+                                )
+                            }
                     )
-                    .animation(
-                        isDragged
-                            ? .interactiveSpring(response: 0.16, dampingFraction: 0.92, blendDuration: 0.08)
-                            : .spring(response: 0.42, dampingFraction: 0.88),
-                        value: posY
-                    )
-                    .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isDragged)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.76), value: stackTargetId)
                     .lcHoldToDrag(
-                        enabled: true,
-                        gesture: LongPressGesture(minimumDuration: 0.25)
-                            .sequenced(before: DragGesture(minimumDistance: 12, coordinateSpace: .named(coordSpace)))
+                        enabled: !isEditing,
+                        gesture: LongPressGesture(minimumDuration: 0.24)
+                            .sequenced(before: DragGesture(minimumDistance: 10, coordinateSpace: .named(coordSpace)))
                             .onChanged { phase in
                                 if case .second(true, let dragValue?) = phase {
                                     let dist = hypot(dragValue.translation.width, dragValue.translation.height)
-                                    guard draggingItemId != nil || dist >= 12 else { return }
+                                    guard draggingItemId != nil || dist >= 10 else { return }
                                     handleGridDragChanged(
                                         placementId: placement.id,
                                         rect: rect,
@@ -890,55 +881,57 @@ struct LCSpringBoardView: View {
         // Subtle banking tilt proportional to horizontal glide speed
         let dx = value.location.x - lastDragX
         lastDragX = value.location.x
-        let targetTilt = Double(min(max(dx * 0.35, -6.0), 6.0))
-        dragTiltAngle = dragTiltAngle * 0.65 + targetTilt * 0.35
+        let targetTilt = Double(min(max(dx * 0.30, -5.0), 5.0))
+        dragTiltAngle = dragTiltAngle * 0.70 + targetTilt * 0.30
 
         dragFingerPos = value.location
         let itemCenterX = value.location.x + dragAnchorOffset.width
         let itemCenterY = value.location.y + dragAnchorOffset.height
 
-        // Edge-drag page flip (hold within 26pt of left/right screen edge for 0.45s)
-        let edgeZone: CGFloat = 26
-        if value.location.x > pageWidth - edgeZone {
+        // Smooth edge-drag page flip (0.50s hold + 0.75s cooldown prevents jitter)
+        let edgeZone: CGFloat = 30
+        let now = Date()
+        let canFlip = now.timeIntervalSince(lastEdgeFlipAt) >= 0.75
+        if canFlip && value.location.x > pageWidth - edgeZone {
             if edgeFlipDir != 1 {
                 edgeFlipDir = 1
-                edgeFlipSince = Date()
-            } else if let since = edgeFlipSince, Date().timeIntervalSince(since) >= 0.45 {
+                edgeFlipSince = now
+            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.50 {
                 let nextPage = pageIndex + 1
                 if nextPage >= gridStore.pageCount {
                     dragExtraPage = true
                 }
-                edgeFlipSince = Date()
+                lastEdgeFlipAt = now
+                edgeFlipDir = 0
+                edgeFlipSince = nil
                 let targetCol = 0
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+                withAnimation(.easeInOut(duration: 0.28)) {
                     gridStore.move(id: placement.id, toPage: nextPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
                     page = nextPage
                 }
                 draggingItemId = nil
                 dragTiltAngle = 0
-                edgeFlipDir = 0
-                edgeFlipSince = nil
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 return
             }
-        } else if value.location.x < edgeZone && pageIndex > 0 {
+        } else if canFlip && value.location.x < edgeZone && pageIndex > 0 {
             if edgeFlipDir != -1 {
                 edgeFlipDir = -1
-                edgeFlipSince = Date()
-            } else if let since = edgeFlipSince, Date().timeIntervalSince(since) >= 0.45 {
+                edgeFlipSince = now
+            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.50 {
                 let prevPage = pageIndex - 1
-                edgeFlipSince = Date()
+                lastEdgeFlipAt = now
+                edgeFlipDir = 0
+                edgeFlipSince = nil
                 let targetCol = max(0, cols - placement.colSpan)
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+                withAnimation(.easeInOut(duration: 0.28)) {
                     gridStore.move(id: placement.id, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
                     page = prevPage
                 }
                 draggingItemId = nil
                 dragTiltAngle = 0
-                edgeFlipDir = 0
-                edgeFlipSince = nil
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 return
             }
@@ -1726,8 +1719,7 @@ struct LCSpringBoardView: View {
         let key = appKey(model)
         let customEntry = customIconManager.entry(for: key)
         let customURL = customEntry != nil ? customIconManager.fileURL(for: key) : nil
-        let useDarkArtwork = false // icon-shape styles removed: always the default artwork
-        let uiImg = model.appInfo.iconIsDarkIcon(useDarkArtwork)
+        let uiImg = model.appInfo.iconIsDarkIcon(darkModeIcon)
 
         return Group {
             if let customEntry, let customURL {
@@ -2529,6 +2521,78 @@ enum LCWallpaperManager {
         defaults.set("default", forKey: "LCiOS18WallpaperType")
         defaults.set("", forKey: "LCiOS18WallpaperFile")
         defaults.set(defaults.integer(forKey: "LCiOS18WallpaperVersion") + 1, forKey: "LCiOS18WallpaperVersion")
+        imageCache.removeAll()
+    }
+
+    private static var imageCache: [String: UIImage] = [:]
+
+    static func cachedImage(for url: URL) -> UIImage? {
+        let key = url.path
+        if let hit = imageCache[key] {
+            return hit
+        }
+        guard let img = UIImage(contentsOfFile: key) else { return nil }
+        imageCache[key] = img
+        return img
+    }
+}
+
+/// Equatable isolated wallpaper backdrop — prevents SwiftUI from re-evaluating,
+/// re-decoding, or flickering Photo/GIF/Video wallpapers during Edit Mode, jiggle,
+/// or 120fps app dragging.
+struct LCWallpaperBackdropView: View, Equatable {
+    let isDark: Bool
+    let dimWallpaper: Bool
+    let wallpaperType: String
+    let wallpaperFile: String
+    let wallpaperVersion: Int
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isDark == rhs.isDark &&
+        lhs.dimWallpaper == rhs.dimWallpaper &&
+        lhs.wallpaperType == rhs.wallpaperType &&
+        lhs.wallpaperFile == rhs.wallpaperFile &&
+        lhs.wallpaperVersion == rhs.wallpaperVersion
+    }
+
+    var body: some View {
+        let customURL = LCWallpaperManager.currentWallpaperURL(filename: wallpaperFile)
+        ZStack {
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.05, green: 0.08, blue: 0.20), Color(red: 0.01, green: 0.02, blue: 0.08)]
+                    : [Color(red: 0.73, green: 0.90, blue: 0.99), Color(red: 0.89, green: 0.91, blue: 0.94)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            GeometryReader { geo in
+                Group {
+                    if wallpaperType == "video", let customURL {
+                        LCVideoWallpaperView(url: customURL)
+                            .id("video-\(wallpaperVersion)-\(wallpaperFile)")
+                    } else if wallpaperType == "gif", let customURL {
+                        LCAnimatedGIFWallpaperView(url: customURL)
+                            .id("gif-\(wallpaperVersion)-\(wallpaperFile)")
+                    } else if wallpaperType == "image", let customURL, let uiImg = LCWallpaperManager.cachedImage(for: customURL) {
+                        Image(uiImage: uiImg)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(isDark ? "LCWallpaperDark" : "LCWallpaperLight")
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+            }
+
+            Color.black
+                .opacity(dimWallpaper ? 0.48 : 0.14)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 
