@@ -1709,7 +1709,7 @@ struct LCSpringBoardView: View {
             }
         }
         .frame(width: iconDimension + 16)
-        .rotationEffect(.degrees(jiggleAngle + deviceIconAngle))
+        .rotationEffect(.degrees(jiggleAngle))
         .contentShape(Rectangle())
         .onTapGesture {
             if isEditing {

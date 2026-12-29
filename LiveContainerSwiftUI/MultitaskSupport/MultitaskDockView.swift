@@ -141,15 +141,7 @@ enum LCHostOrientationLock {
     static var isLocked: Bool { false }
     static var lockedOrientation: UIInterfaceOrientation? { nil }
     static var lockedDeviceOrientation: UIDeviceOrientation? { nil }
-    static var orientationMask: UIInterfaceOrientationMask {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            return .allButUpsideDown
-        }
-        if #available(iOS 16.0, *), MultitaskDockManager.shared.hasAnyVisibleWindow() {
-            return .allButUpsideDown
-        }
-        return .portrait
-    }
+    static var orientationMask: UIInterfaceOrientationMask { .allButUpsideDown }
 
     @discardableResult
     static func toggle() -> Bool { false }
