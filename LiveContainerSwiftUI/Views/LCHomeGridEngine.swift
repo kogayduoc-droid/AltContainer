@@ -180,8 +180,14 @@ final class LCHomeGridStore: ObservableObject {
         placements.filter { $0.page == page }
     }
 
+    func placement(id: String) -> LCHomePlacement? {
+        placements.first { $0.id == id }
+    }
+
     /// Moves `id` freely to `(targetPage, targetCol, targetRow)` and smoothly reflows
     /// any colliding items into the vacated space or nearest free cells (like iOS 18).
+    /// When a 1x1 app is dragged onto a 2x2/4x2 widget, the widget shifts smoothly to
+    /// an adjacent spot on the SAME page (reflowing 1x1 apps if needed) instead of vanishing.
     func move(
         id: String,
         toPage targetPage: Int,
@@ -198,7 +204,12 @@ final class LCHomeGridStore: ObservableObject {
         let clampedRow = min(max(0, targetRow), max(0, rows - item.rowSpan))
 
         if item.page == clampedPage && item.col == clampedCol && item.row == clampedRow {
-            if persist { save() }
+            if persist {
+                var clean = placements
+                compactEmptyPages(&clean)
+                placements = clean
+                save()
+            }
             return
         }
 
@@ -221,25 +232,85 @@ final class LCHomeGridStore: ObservableObject {
         // Commit the moved item at its exact target coordinates
         updated.append(item)
 
-        // Reflow displaced items: prefer the vacated area of `oldPlacement` first (gives the
-        // exact iOS 18 "widget glides right, 4 apps glide left into its old spot" feel!),
-        // then nearest free cell on the same page, then overflow to next page.
-        for var d in displaced {
-            if d.colSpan == 1 && d.rowSpan == 1 && oldPlacement.page == clampedPage {
-                if let vacated = findFreeSlotInside(area: oldPlacement, in: updated) {
-                    d.page = oldPlacement.page
-                    d.col = vacated.col
-                    d.row = vacated.row
-                    updated.append(d)
-                    continue
+        // Place displaced widgets FIRST so they always stay on the same page when possible
+        let displacedWidgets = displaced.filter { $0.colSpan > 1 || $0.rowSpan > 1 }
+        var displacedApps = displaced.filter { $0.colSpan == 1 && $0.rowSpan == 1 }
+
+        for var w in displacedWidgets {
+            // 1. Try a completely free spot on the same page first
+            if let freeSame = findNearestFreeSlotOnPage(
+                colSpan: w.colSpan,
+                rowSpan: w.rowSpan,
+                page: clampedPage,
+                nearCol: w.col,
+                nearRow: w.row,
+                in: updated,
+                cols: cols,
+                rows: rows
+            ) {
+                w.page = clampedPage
+                w.col = freeSame.col
+                w.row = freeSame.row
+                updated.append(w)
+                continue
+            }
+
+            // 2. Otherwise find the nearest spot on the same page that avoids `item` and other widgets,
+            //    and smoothly reflow any 1x1 apps sitting there!
+            if let shiftSpot = findNearestWidgetShiftSpotOnPage(
+                colSpan: w.colSpan,
+                rowSpan: w.rowSpan,
+                page: clampedPage,
+                nearCol: w.col,
+                nearRow: w.row,
+                lockedItem: item,
+                in: updated,
+                cols: cols,
+                rows: rows
+            ) {
+                w.page = clampedPage
+                w.col = shiftSpot.col
+                w.row = shiftSpot.row
+                let appHits = updated.indices.filter { updated[$0].overlaps(w) }
+                for aIdx in appHits.reversed() {
+                    displacedApps.append(updated.remove(at: aIdx))
                 }
+                updated.append(w)
+                continue
+            }
+
+            // 3. Fallback: next page
+            let overflow = findFreeSlot(
+                colSpan: w.colSpan,
+                rowSpan: w.rowSpan,
+                preferredPage: clampedPage + 1,
+                in: updated,
+                cols: cols,
+                rows: rows
+            )
+            w.page = overflow.page
+            w.col = overflow.col
+            w.row = overflow.row
+            updated.append(w)
+        }
+
+        // Reflow displaced 1x1 apps/folders: prefer the vacated area of `oldPlacement` first,
+        // then nearest free cell on the same page, then overflow to next page.
+        for var d in displacedApps {
+            if oldPlacement.page == clampedPage,
+               let vacated = findFreeSlotInside(area: oldPlacement, in: updated) {
+                d.page = oldPlacement.page
+                d.col = vacated.col
+                d.row = vacated.row
+                updated.append(d)
+                continue
             }
             let free = findNearestFreeSlot(
                 colSpan: d.colSpan,
                 rowSpan: d.rowSpan,
                 preferredPage: clampedPage,
-                nearCol: oldPlacement.col,
-                nearRow: oldPlacement.row,
+                nearCol: d.col,
+                nearRow: d.row,
                 in: updated,
                 cols: cols,
                 rows: rows
@@ -257,6 +328,62 @@ final class LCHomeGridStore: ObservableObject {
         if persist {
             save()
         }
+    }
+
+    private func findNearestFreeSlotOnPage(
+        colSpan: Int,
+        rowSpan: Int,
+        page: Int,
+        nearCol: Int,
+        nearRow: Int,
+        in items: [LCHomePlacement],
+        cols: Int,
+        rows: Int
+    ) -> (col: Int, row: Int)? {
+        guard cols >= colSpan, rows >= rowSpan else { return nil }
+        var best: (col: Int, row: Int, dist: Int)? = nil
+        for r in 0...(rows - rowSpan) {
+            for c in 0...(cols - colSpan) {
+                let probe = LCHomePlacement(id: "", page: page, col: c, row: r, colSpan: colSpan, rowSpan: rowSpan)
+                if !items.contains(where: { $0.overlaps(probe) }) {
+                    let dist = abs(c - nearCol) + abs(r - nearRow)
+                    if best == nil || dist < best!.dist {
+                        best = (c, r, dist)
+                    }
+                }
+            }
+        }
+        return best.map { ($0.col, $0.row) }
+    }
+
+    private func findNearestWidgetShiftSpotOnPage(
+        colSpan: Int,
+        rowSpan: Int,
+        page: Int,
+        nearCol: Int,
+        nearRow: Int,
+        lockedItem: LCHomePlacement,
+        in items: [LCHomePlacement],
+        cols: Int,
+        rows: Int
+    ) -> (col: Int, row: Int)? {
+        guard cols >= colSpan, rows >= rowSpan else { return nil }
+        var best: (col: Int, row: Int, score: Int)? = nil
+        for r in 0...(rows - rowSpan) {
+            for c in 0...(cols - colSpan) {
+                let probe = LCHomePlacement(id: "", page: page, col: c, row: r, colSpan: colSpan, rowSpan: rowSpan)
+                if probe.overlaps(lockedItem) { continue }
+                let hits = items.filter { $0.overlaps(probe) }
+                // Don't overlap other widgets — only displace 1x1 apps/folders
+                if hits.contains(where: { $0.colSpan > 1 || $0.rowSpan > 1 }) { continue }
+                let dist = abs(c - nearCol) + abs(r - nearRow)
+                let score = hits.count * 3 + dist
+                if best == nil || score < best!.score {
+                    best = (c, r, score)
+                }
+            }
+        }
+        return best.map { ($0.col, $0.row) }
     }
 
     /// Returns the item at exact `(page, col, row)` excluding `excludingId` (used for folder-stack detection).

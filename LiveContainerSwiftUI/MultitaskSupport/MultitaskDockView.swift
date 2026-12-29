@@ -134,22 +134,48 @@ extension Notification.Name {
     static let lcMultitaskWindowsVisibilityChanged = Notification.Name("LCMultitaskWindowsVisibilityChanged")
 }
 
-/// Orientation lock removed per user request; kept always unlocked while still
-/// starting device-orientation notifications for dock layout observers.
+/// Keeps the iPhone Home Screen upright (so individual app icons rotate with
+/// the phone instead of flipping the entire page) while allowing any running
+/// guest app window — and iPads — to rotate freely.
 enum LCHostOrientationLock {
     static var isLocked: Bool { false }
     static var lockedOrientation: UIInterfaceOrientation? { nil }
     static var lockedDeviceOrientation: UIDeviceOrientation? { nil }
-    static var orientationMask: UIInterfaceOrientationMask { .allButUpsideDown }
+    static var orientationMask: UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return .allButUpsideDown
+        }
+        if #available(iOS 16.0, *), MultitaskDockManager.shared.hasAnyVisibleWindow() {
+            return .allButUpsideDown
+        }
+        return .portrait
+    }
 
     @discardableResult
     static func toggle() -> Bool { false }
-    static func apply() {}
+    static func apply() {
+        guard #available(iOS 16.0, *) else { return }
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let ws = scene as? UIWindowScene else { continue }
+                for window in ws.windows {
+                    window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                }
+            }
+        }
+    }
     static func enforce() {}
 
     static func install() {
         LCUtils.appGroupUserDefault.set(false, forKey: "LCiOS18RotationLockEnabled")
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(
+            forName: .lcMultitaskWindowsVisibilityChanged,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Self.apply()
+        }
     }
 }
 
@@ -195,8 +221,8 @@ enum LCHostOrientationLock {
         static let minAdaptiveDockWidth: CGFloat = 50.0
         static let minAdaptiveIconSize: CGFloat = 10.0
         static let maxIconSize: CGFloat = 100.0
-        static let minCollapsedHeight: CGFloat = 120.0
-        static let collapsedBarWidth: CGFloat = 48.0
+        static let minCollapsedHeight: CGFloat = 180.0
+        static let collapsedBarWidth: CGFloat = 76.0
         static let expandedBarHeight: CGFloat = 66.0
         static let expandedBarWidth: CGFloat = 84.0
         static let expandedHorizontalMargin: CGFloat = 14.0
@@ -1038,11 +1064,17 @@ public struct MultitaskDockSwiftView: View {
     @ObservedObject private var sortManager = LCAppSortManager.shared
     @ObservedObject private var bookmarkStore = LCBookmarkStore.shared
     @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var showQuickActions: Bool = true
+    @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) private var uiStyle: String = "ios18"
+    @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
     @State private var rotationLocked: Bool = LCHostOrientationLock.isLocked
     /// Collapsed corner handle: bright while recently touched, dimmed
     /// (but still visible) when idle.
     @State private var handleLit = true
     @State private var handleDimWork: DispatchWorkItem?
+
+    private var useClassicOldDock: Bool {
+        uiStyle == "classic" && classicDockStyle == "old"
+    }
 
     enum AppRunState {
         case active      // Open & visible on screen -> green dot
@@ -1127,7 +1159,11 @@ public struct MultitaskDockSwiftView: View {
     public var body: some View {
         ZStack {
             if dockManager.isCollapsed {
-                collapsedSideHandleBar
+                if useClassicOldDock {
+                    classicFloatingDockButton
+                } else {
+                    collapsedSideHandleBar
+                }
             } else {
                 expandedVerticalDrawerBar
             }
@@ -1137,6 +1173,64 @@ public struct MultitaskDockSwiftView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: dockManager.isCollapsed)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dockManager.apps.count)
         .onAppear { rotationLocked = LCHostOrientationLock.isLocked }
+    }
+
+    /// Classic UI floating circular dock toggle button (tap to open, drag vertically to move).
+    private var classicFloatingDockButton: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(handleLit ? 0.72 : 0.42))
+                    .frame(width: 48, height: 48)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
+                    }
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(.white.opacity(handleLit ? 0.96 : 0.65))
+            }
+            .padding(.trailing, 8)
+            .onTapGesture {
+                lightHandle()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                dockManager.setDockCollapsed(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white.opacity(0.001))
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.35), value: handleLit)
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    if !handleLit { lightHandle() }
+                    let t = value.translation
+                    if dockManager.liveDragStartCenter == nil && abs(t.height) > 6 {
+                        dockManager.beginLiveDockDrag()
+                        dockManager.liveDragStartCenter = dockManager.currentDockCenter()
+                    }
+                    if let start = dockManager.liveDragStartCenter {
+                        dockManager.updateLiveDockDrag(toCenterY: start.y + t.height)
+                    }
+                }
+                .onEnded { value in
+                    lightHandle()
+                    let t = value.translation
+                    let start = dockManager.liveDragStartCenter
+                    dockManager.liveDragStartCenter = nil
+                    if let start {
+                        dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
+                        dockManager.persistDockCenterY(start.y + t.height)
+                    } else if t.width < -20 {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        dockManager.setDockCollapsed(false)
+                    }
+                }
+        )
+        .onAppear { scheduleHandleDim() }
     }
 
     /// Dim the collapsed handle after a short idle period (it stays
@@ -1161,12 +1255,7 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// Slim vertical pill on the right edge (visual capsule 4.5x54 in a
-    /// modest 48x120 hitbox), like before — NOT stuck in the corner.
-    /// Rules: tap does NOT open it (only a swipe/flick left into the
-    /// screen opens the vertical drawer); dragging vertically slides it
-    /// along the edge (transform-only live drag, so it stays smooth);
-    /// long-press resets its position. Untouched, it fades to a faint
-    /// sliver but stays visible; touching it lights it back up.
+    /// generous 76x180 hitbox) so swiping left into the screen opens effortlessly.
     private var collapsedSideHandleBar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -1190,16 +1279,13 @@ public struct MultitaskDockSwiftView: View {
                         lightHandle()
                     }
                     let t = value.translation
-                    // Begin the slide only for clearly vertical movement,
-                    // so a leftward flick stays a pure swipe-to-open.
+                    // Begin vertical slide only for clearly vertical drags so leftward swipes open cleanly.
                     if dockManager.liveDragStartCenter == nil,
-                       abs(t.height) > 4 && abs(t.height) >= abs(t.width) {
+                       abs(t.height) > 8 && abs(t.height) > abs(t.width) * 1.35 {
                         dockManager.beginLiveDockDrag()
                         dockManager.liveDragStartCenter = dockManager.currentDockCenter()
                     }
                     if let start = dockManager.liveDragStartCenter {
-                        // Transform-only update: no SwiftUI re-layout per
-                        // move event, so the slide stays smooth.
                         dockManager.updateLiveDockDrag(toCenterY: start.y + t.height)
                     }
                 }
@@ -1212,9 +1298,8 @@ public struct MultitaskDockSwiftView: View {
                         dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
                         dockManager.persistDockCenterY(start.y + t.height)
                     }
-                    // Flick/swipe left into the screen: open. A tap (or
-                    // tiny movement) deliberately does nothing.
-                    if t.width < -36 && abs(t.height) < 30 {
+                    // Generous leftward swipe/flick into the screen opens the drawer.
+                    if t.width < -22 && abs(t.height) < 55 {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         dockManager.setDockCollapsed(false)
                     }

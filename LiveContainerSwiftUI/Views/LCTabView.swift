@@ -54,8 +54,6 @@ struct LCTabView: View {
                             }
                             .tag(LCTabIdentifier.settings)
                     }
-                case "oneui":
-                    LCOneUIHomeView()
                 default:
                     LCSpringBoardView()
                 }

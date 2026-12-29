@@ -377,6 +377,7 @@ struct LCHomeWidgetView: View {
             widgetBody
                 .frame(maxWidth: .infinity)
                 .frame(height: resolvedHeight)
+                .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -465,8 +466,8 @@ struct LCHomeWidgetView: View {
                             LCVideoWallpaperView(url: url, pauseWhenGuestVisible: false)
                                 .id("wvid-\(item.id)-\(item.mediaVersion ?? 0)")
                         } else if item.mediaType == "gif" {
-                            LCAnimatedGIFWallpaperView(url: url)
-                                .id("wgif-\(item.id)-\(item.mediaVersion ?? 0)")
+                            LCAnimatedGIFWallpaperView(url: url, fitMode: item.mediaFitMode ?? "fill")
+                                .id("wgif-\(item.id)-\(item.mediaVersion ?? 0)-\(item.mediaFitMode ?? "fill")")
                         } else if let img = UIImage(contentsOfFile: url.path) {
                             if isFit {
                                 Image(uiImage: img)
@@ -981,15 +982,15 @@ struct LCMediaWidgetAdjustView: View {
                 Section {
                     HStack {
                         Spacer()
-                        LCHomeWidgetView(item: item, isEditing: false, jiggleAngle: 0, onRemove: {})
-                            .frame(width: item.size == .medium ? 310 : 156)
+                        let previewW: CGFloat = item.size == .medium ? 328 : 164
+                        let previewH: CGFloat = 164
+                        LCHomeWidgetView(item: item, isEditing: false, jiggleAngle: 0, exactHeight: previewH, onRemove: {})
+                            .frame(width: previewW, height: previewH)
                             .gesture(
                                 DragGesture(minimumDistance: 2)
                                     .onChanged { value in
-                                        let w: CGFloat = item.size == .medium ? 310 : 156
-                                        let h: CGFloat = 146
-                                        let nx = Double(dragStartOffset.width) + Double(value.translation.width / (w * 0.5))
-                                        let ny = Double(dragStartOffset.height) + Double(value.translation.height / (h * 0.5))
+                                        let nx = Double(dragStartOffset.width) + Double(value.translation.width / (previewW * 0.5))
+                                        let ny = Double(dragStartOffset.height) + Double(value.translation.height / (previewH * 0.5))
                                         offsetX = min(max(nx, -1.0), 1.0)
                                         offsetY = min(max(ny, -1.0), 1.0)
                                         persist()

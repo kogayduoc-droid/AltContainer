@@ -20,6 +20,7 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18AskContainerOnLaunch", store: LCUtils.appGroupUserDefault) private var ios18AskContainerOnLaunch: Bool = true
     @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var ios18WidgetScale: Double = 1.0
     @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var ios18ShowQuickBar: Bool = true
+    @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
 
     @ObservedObject private var sortManager = LCAppSortManager.shared
     @ObservedObject private var dockStore = LCDockStore.shared
@@ -41,25 +42,15 @@ struct LCInterfaceSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     uiOptionCard(
                         title: lcUI("ui_ios18"),
                         subtitle: lcUI("ui_ios18_sub"),
-                        selected: uiStyle != "classic" && uiStyle != "oneui"
+                        selected: uiStyle != "classic"
                     ) {
                         ios18PreviewMockup
                     } onSelect: {
                         selectMode("ios18")
-                    }
-
-                    uiOptionCard(
-                        title: "One UI 7",
-                        subtitle: "Galaxy",
-                        selected: uiStyle == "oneui"
-                    ) {
-                        oneUIPreviewMockup
-                    } onSelect: {
-                        selectMode("oneui")
                     }
 
                     uiOptionCard(
@@ -78,6 +69,25 @@ struct LCInterfaceSettingsView: View {
                 Text(lcUI("ui_style"))
             } footer: {
                 Text(lcUI("ui_style_footer"))
+            }
+
+            if uiStyle == "classic" {
+                Section {
+                    Picker("Thanh điều hướng", selection: $classicDockStyle) {
+                        Text("Mới (Vuốt cạnh)").tag("new")
+                        Text("Cũ (Nút nổi)").tag("old")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: classicDockStyle) { _ in
+                        if #available(iOS 16.0, *) {
+                            MultitaskDockManager.shared.updateDockFrame(animated: true)
+                        }
+                    }
+                } header: {
+                    Text("Thanh điều hướng")
+                } footer: {
+                    Text("Chọn giữa thanh điều hướng vuốt cạnh mới hoặc nút tròn nổi kiểu cũ khi dùng giao diện Classic.")
+                }
             }
 
             if uiStyle != "classic" {
@@ -210,7 +220,7 @@ struct LCInterfaceSettingsView: View {
         .navigationTitle(lcUI("interface_home_screen"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if uiStyle == "game" { uiStyle = "ios18" }
+            if uiStyle == "game" || uiStyle == "oneui" { uiStyle = "ios18" }
         }
     }
 
@@ -539,78 +549,6 @@ struct LCInterfaceSettingsView: View {
                         .fill(Color.primary.opacity(0.08))
                         .frame(height: 0.5)
                 }
-            }
-        }
-    }
-
-    // MARK: - Miniature Samsung One UI 7 Mockup
-
-    private var oneUIPreviewMockup: some View {
-        let blue = Color(red: 3/255, green: 129/255, blue: 254/255)
-        let iconColors: [Color] = [.indigo, .pink, .orange, .blue, .teal, .purple, .cyan, .blue]
-        let gridCols = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
-
-        return ZStack {
-            LinearGradient(
-                colors: previewIsDark
-                    ? [Color(red: 2/255, green: 4/255, blue: 12/255), Color(red: 10/255, green: 20/255, blue: 48/255)]
-                    : [Color(red: 242/255, green: 248/255, blue: 1), Color(red: 224/255, green: 236/255, blue: 1)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            RadialGradient(
-                colors: [blue.opacity(0.38), .clear],
-                center: .topTrailing,
-                startRadius: 2,
-                endRadius: 85
-            )
-
-            VStack(spacing: 5) {
-                // Punch-hole camera
-                Circle()
-                    .fill(Color.black.opacity(0.85))
-                    .frame(width: 5, height: 5)
-                    .padding(.top, 6)
-
-                // Mini One UI 7 Clock Glass Widget
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Capsule().fill((previewIsDark ? Color.white : Color.black).opacity(0.8)).frame(width: 24, height: 6)
-                        Capsule().fill((previewIsDark ? Color.white : Color.black).opacity(0.4)).frame(width: 18, height: 2.5)
-                    }
-                    Spacer()
-                    Capsule().fill(blue).frame(width: 16, height: 4)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.horizontal, 8)
-
-                // Mini 4-col squircle grid
-                LazyVGrid(columns: gridCols, spacing: 5) {
-                    ForEach(0..<8, id: \.self) { idx in
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .fill(iconColors[idx % iconColors.count])
-                            .frame(width: 15, height: 15)
-                    }
-                }
-                .padding(.horizontal, 9)
-                .padding(.top, 2)
-
-                Spacer(minLength: 2)
-
-                // Mini One UI Dock
-                HStack(spacing: 4) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(idx == 0 ? blue : (idx == 3 ? Color.gray : iconColors[idx]))
-                            .frame(width: 14, height: 14)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.bottom, 7)
             }
         }
     }

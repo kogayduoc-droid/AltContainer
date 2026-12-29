@@ -182,6 +182,7 @@ struct LCSpringBoardView: View {
 
     // Brand-new iOS 18 2D free-placement grid store (apps, folders, widgets & GIFs)
     @ObservedObject private var gridStore = LCHomeGridStore.shared
+    @ObservedObject private var customIconManager = LCCustomAppIconManager.shared
 
     // 2D Edit-mode drag state
     @State private var draggingItemId: String? = nil
@@ -189,11 +190,16 @@ struct LCSpringBoardView: View {
     @State private var dragAnchorOffset: CGSize = .zero
     @State private var dragTargetCol: Int = 0
     @State private var dragTargetRow: Int = 0
+    @State private var dragTiltAngle: Double = 0
+    @State private var lastDragX: CGFloat = 0
     @State private var stackTargetId: String? = nil
     @State private var stackHoverSince: Date? = nil
     @State private var edgeFlipDir: Int = 0
     @State private var edgeFlipSince: Date? = nil
     @State private var dragExtraPage: Bool = false
+
+    // Physical phone orientation -> rotates app icons only without rotating the whole page
+    @State private var deviceIconAngle: Double = 0
 
     @State private var expandedFolderId: String?
     @State private var showingFolderRename = false
@@ -290,9 +296,32 @@ struct LCSpringBoardView: View {
     private var hiddenApps: [LCAppModel] { sortManager.sortedHiddenApps }
 
     private var gridRowCount: Int {
-        if isCompactLandscape { return 3 }
+        if isCompactLandscape { return 4 }
         if isWideLayout { return 5 }
         return 6
+    }
+
+    private func updateDeviceIconAngle() {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            deviceIconAngle = 0
+            return
+        }
+        let target: Double
+        switch UIDevice.current.orientation {
+        case .landscapeLeft:
+            target = 90
+        case .landscapeRight:
+            target = -90
+        case .portrait:
+            target = 0
+        default:
+            return
+        }
+        if target != deviceIconAngle {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                deviceIconAngle = target
+            }
+        }
     }
 
     private var homePageCount: Int {
@@ -405,6 +434,10 @@ struct LCSpringBoardView: View {
         }
         .onAppear {
             syncGrid()
+            updateDeviceIconAngle()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            updateDeviceIconAngle()
         }
         .onChange(of: apps.count) { _ in
             syncGrid()
@@ -731,36 +764,6 @@ struct LCSpringBoardView: View {
                         }
                     }
 
-                // Subtle empty-cell guides while actively dragging so free placement targets are obvious
-                if isEditing && draggingItemId != nil {
-                    ForEach(0..<rows, id: \.self) { r in
-                        ForEach(0..<cols, id: \.self) { c in
-                            let rct = gridCellRect(col: c, row: r, colSpan: 1, rowSpan: 1, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
-                            RoundedRectangle(cornerRadius: iconDimension * 0.225, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.20), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                                .frame(width: min(iconDimension, rct.width), height: min(iconDimension, rct.height))
-                                .position(x: rct.midX, y: rct.midY)
-                                .allowsHitTesting(false)
-                        }
-                    }
-
-                    // Live landing-slot preview under the dragged item
-                    if let dragId = draggingItemId,
-                       let active = pagePlacements.first(where: { $0.id == dragId }) {
-                        let targetRect = gridCellRect(col: active.col, row: active.row, colSpan: active.colSpan, rowSpan: active.rowSpan, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
-                        RoundedRectangle(cornerRadius: active.isWidget ? 22 : iconDimension * 0.24, style: .continuous)
-                            .fill(Color.white.opacity(0.18))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: active.isWidget ? 22 : iconDimension * 0.24, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.2)
-                            }
-                            .frame(width: targetRect.width, height: targetRect.height)
-                            .position(x: targetRect.midX, y: targetRect.midY)
-                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: active)
-                            .allowsHitTesting(false)
-                    }
-                }
-
                 // All placed items (apps, folders, small 2x2 & medium 4x2 widgets/GIFs)
                 ForEach(pagePlacements) { placement in
                     let rect = gridCellRect(col: placement.col, row: placement.row, colSpan: placement.colSpan, rowSpan: placement.rowSpan, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
@@ -768,30 +771,49 @@ struct LCSpringBoardView: View {
                     let posX = isDragged ? (dragFingerPos.x + dragAnchorOffset.width) : rect.midX
                     let posY = isDragged ? (dragFingerPos.y + dragAnchorOffset.height) : rect.midY
                     let hashIdx = abs(placement.id.hashValue)
+                    // Match 2x2 (1:1 square) and 4x2 (2:1) widget aspect ratio cleanly with LCMediaWidgetAdjustView
+                    let widgetExactH: CGFloat = placement.colSpan <= 2
+                        ? min(rect.height, rect.width)
+                        : min(rect.height, rect.width * 0.5)
 
                     Group {
                         if let wid = placement.widgetId, let widget = widgetById[wid] {
                             let angle: Double = isEditing ? (hashIdx.isMultiple(of: 2) ? (jigglePhase ? 0.9 : -0.9) : (jigglePhase ? -0.9 : 0.9)) : 0
-                            homeWidget(widget, placement: placement, jiggleAngle: angle, exactHeight: rect.height)
+                            homeWidget(widget, placement: placement, jiggleAngle: angle, exactHeight: widgetExactH)
                         } else if let fid = placement.folderId, let folder = folderById[fid] {
                             folderTile(folder, index: hashIdx)
                         } else if let ak = placement.appKey, let app = appByKey[ak] {
                             appTile(app, index: hashIdx)
                         }
                     }
-                    .frame(width: rect.width, height: rect.height)
-                    .scaleEffect(isDragged ? 1.07 : (stackTargetId == placement.id ? 1.12 : 1.0))
-                    .shadow(color: isDragged ? .black.opacity(0.38) : .clear, radius: isDragged ? 16 : 0, y: isDragged ? 8 : 0)
+                    .frame(width: rect.width, height: placement.isWidget ? widgetExactH : rect.height)
+                    .scaleEffect(isDragged ? 1.09 : (stackTargetId == placement.id ? 1.12 : 1.0))
+                    .rotationEffect(.degrees(isDragged ? dragTiltAngle : 0))
+                    .shadow(color: isDragged ? .black.opacity(0.40) : .clear, radius: isDragged ? 18 : 0, y: isDragged ? 10 : 0)
                     .position(x: posX, y: posY)
-                    .zIndex(isDragged ? 100 : 1)
-                    .animation(isDragged ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: placement)
-                    .animation(.spring(response: 0.2, dampingFraction: 0.72), value: stackTargetId)
+                    // Apps/folders always sit above widgets so an app can never be hidden under a GIF widget
+                    .zIndex(isDragged ? 100 : (placement.isWidget ? 1 : 2))
+                    // Smooth braking / critically-damped springs: silky follow & hydraulic deceleration on up/down reflow
+                    .animation(
+                        isDragged
+                            ? .interactiveSpring(response: 0.16, dampingFraction: 0.92, blendDuration: 0.08)
+                            : .spring(response: 0.42, dampingFraction: 0.88),
+                        value: posX
+                    )
+                    .animation(
+                        isDragged
+                            ? .interactiveSpring(response: 0.16, dampingFraction: 0.92, blendDuration: 0.08)
+                            : .spring(response: 0.42, dampingFraction: 0.88),
+                        value: posY
+                    )
+                    .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isDragged)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.76), value: stackTargetId)
                     .lcGridDrag(
                         enabled: isEditing,
-                        gesture: DragGesture(minimumDistance: 6, coordinateSpace: .named(coordSpace))
+                        gesture: DragGesture(minimumDistance: 4, coordinateSpace: .named(coordSpace))
                             .onChanged { value in
                                 handleGridDragChanged(
-                                    placement: placement,
+                                    placementId: placement.id,
                                     rect: rect,
                                     value: value,
                                     pageIndex: pageIndex,
@@ -808,11 +830,55 @@ struct LCSpringBoardView: View {
                             }
                             .onEnded { _ in
                                 handleGridDragEnded(
-                                    placement: placement,
+                                    placementId: placement.id,
                                     pageIndex: pageIndex,
                                     cols: cols,
                                     rows: rows
                                 )
+                            }
+                    )
+                    .lcHoldToDrag(
+                        enabled: !isEditing,
+                        gesture: LongPressGesture(minimumDuration: 0.30)
+                            .sequenced(before: DragGesture(minimumDistance: 2, coordinateSpace: .named(coordSpace)))
+                            .onChanged { phase in
+                                switch phase {
+                                case .second(true, let dragValue):
+                                    if !isEditing {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                            isEditing = true
+                                        }
+                                    }
+                                    if let dragValue {
+                                        handleGridDragChanged(
+                                            placementId: placement.id,
+                                            rect: rect,
+                                            value: dragValue,
+                                            pageIndex: pageIndex,
+                                            pageWidth: geo.size.width,
+                                            padX: padX,
+                                            padTop: padTop,
+                                            cellW: cellW,
+                                            cellH: cellH,
+                                            colGap: colGap,
+                                            rowGap: rowGap,
+                                            cols: cols,
+                                            rows: rows
+                                        )
+                                    }
+                                default:
+                                    break
+                                }
+                            }
+                            .onEnded { phase in
+                                if case .second(true, _) = phase {
+                                    handleGridDragEnded(
+                                        placementId: placement.id,
+                                        pageIndex: pageIndex,
+                                        cols: cols,
+                                        rows: rows
+                                    )
+                                }
                             }
                     )
                 }
@@ -825,7 +891,7 @@ struct LCSpringBoardView: View {
     }
 
     private func handleGridDragChanged(
-        placement: LCHomePlacement,
+        placementId: String,
         rect: CGRect,
         value: DragGesture.Value,
         pageIndex: Int,
@@ -839,6 +905,8 @@ struct LCSpringBoardView: View {
         cols: Int,
         rows: Int
     ) {
+        guard let placement = gridStore.placement(id: placementId) else { return }
+
         if draggingItemId != placement.id {
             draggingItemId = placement.id
             dragAnchorOffset = CGSize(
@@ -847,12 +915,20 @@ struct LCSpringBoardView: View {
             )
             dragTargetCol = placement.col
             dragTargetRow = placement.row
+            lastDragX = value.location.x
+            dragTiltAngle = 0
             stackTargetId = nil
             stackHoverSince = nil
             edgeFlipDir = 0
             edgeFlipSince = nil
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
+
+        // Subtle banking tilt proportional to horizontal glide speed
+        let dx = value.location.x - lastDragX
+        lastDragX = value.location.x
+        let targetTilt = Double(min(max(dx * 0.35, -6.0), 6.0))
+        dragTiltAngle = dragTiltAngle * 0.65 + targetTilt * 0.35
 
         dragFingerPos = value.location
         let itemCenterX = value.location.x + dragAnchorOffset.width
@@ -872,11 +948,12 @@ struct LCSpringBoardView: View {
                 edgeFlipSince = Date()
                 let targetCol = 0
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
                     gridStore.move(id: placement.id, toPage: nextPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
                     page = nextPage
                 }
                 draggingItemId = nil
+                dragTiltAngle = 0
                 edgeFlipDir = 0
                 edgeFlipSince = nil
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -891,11 +968,12 @@ struct LCSpringBoardView: View {
                 edgeFlipSince = Date()
                 let targetCol = max(0, cols - placement.colSpan)
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
                     gridStore.move(id: placement.id, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
                     page = prevPage
                 }
                 draggingItemId = nil
+                dragTiltAngle = 0
                 edgeFlipDir = 0
                 edgeFlipSince = nil
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -906,30 +984,50 @@ struct LCSpringBoardView: View {
             edgeFlipSince = nil
         }
 
-        // Convert lifted item's top-left corner to nearest 2D grid cell (col, row)
+        // Convert lifted item's top-left corner to continuous 2D grid coordinates
+        let stepX = max(1, cellW + colGap)
+        let stepY = max(1, cellH + rowGap)
         let topLeftX = itemCenterX - rect.width / 2
         let topLeftY = itemCenterY - rect.height / 2
-        let rawCol = Int(round((topLeftX - padX) / (cellW + colGap)))
-        let rawRow = Int(round((topLeftY - padTop) / (cellH + rowGap)))
-        let clampedCol = min(max(0, rawCol), max(0, cols - placement.colSpan))
-        let clampedRow = min(max(0, rawRow), max(0, rows - placement.rowSpan))
+        let floatCol = (topLeftX - padX) / stepX
+        let floatRow = (topLeftY - padTop) / stepY
+
+        // Hysteresis deadzone (18%) prevents rapid vertical/horizontal jitter at cell boundaries
+        let hysteresis: CGFloat = 0.18
+        var nextCol = placement.col
+        if floatCol > CGFloat(placement.col) + 0.5 + hysteresis {
+            nextCol = Int(round(floatCol))
+        } else if floatCol < CGFloat(placement.col) - 0.5 - hysteresis {
+            nextCol = Int(round(floatCol))
+        }
+        var nextRow = placement.row
+        if floatRow > CGFloat(placement.row) + 0.5 + hysteresis {
+            nextRow = Int(round(floatRow))
+        } else if floatRow < CGFloat(placement.row) - 0.5 - hysteresis {
+            nextRow = Int(round(floatRow))
+        }
+
+        let clampedCol = min(max(0, nextCol), max(0, cols - placement.colSpan))
+        let clampedRow = min(max(0, nextRow), max(0, rows - placement.rowSpan))
 
         // For 1x1 apps, check if the user is hovering directly over the center of another 1x1 app or folder to stack
         if placement.isApp {
-            let cellCenterX = padX + CGFloat(clampedCol) * (cellW + colGap) + cellW / 2
-            let cellCenterY = padTop + CGFloat(clampedRow) * (cellH + rowGap) + cellH / 2
-            let nearCenter = abs(itemCenterX - cellCenterX) < cellW * 0.30 && abs(itemCenterY - cellCenterY) < cellH * 0.30
+            let hoverCol = min(max(0, Int(round(floatCol))), max(0, cols - 1))
+            let hoverRow = min(max(0, Int(round(floatRow))), max(0, rows - 1))
+            let cellCenterX = padX + CGFloat(hoverCol) * stepX + cellW / 2
+            let cellCenterY = padTop + CGFloat(hoverRow) * stepY + cellH / 2
+            let nearCenter = abs(itemCenterX - cellCenterX) < cellW * 0.28 && abs(itemCenterY - cellCenterY) < cellH * 0.28
 
             if nearCenter,
-               let target = gridStore.itemAt(page: pageIndex, col: clampedCol, row: clampedRow, excluding: placement.id),
+               let target = gridStore.itemAt(page: pageIndex, col: hoverCol, row: hoverRow, excluding: placement.id),
                (target.isApp || target.isFolder) {
                 if stackTargetId != target.id {
                     stackTargetId = target.id
                     stackHoverSince = Date()
                     UISelectionFeedbackGenerator().selectionChanged()
                 }
-                dragTargetCol = clampedCol
-                dragTargetRow = clampedRow
+                dragTargetCol = hoverCol
+                dragTargetRow = hoverRow
                 return
             }
         }
@@ -939,11 +1037,11 @@ struct LCSpringBoardView: View {
             stackHoverSince = nil
         }
 
-        // Live 2D reflow: move item to (clampedCol, clampedRow) and smoothly glide displaced items out of the way
+        // Live 2D reflow with smooth braking deceleration
         if clampedCol != placement.col || clampedRow != placement.row {
             dragTargetCol = clampedCol
             dragTargetRow = clampedRow
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
                 gridStore.move(
                     id: placement.id,
                     toPage: pageIndex,
@@ -959,20 +1057,26 @@ struct LCSpringBoardView: View {
     }
 
     private func handleGridDragEnded(
-        placement: LCHomePlacement,
+        placementId: String,
         pageIndex: Int,
         cols: Int,
         rows: Int
     ) {
         let hoveredStackId = stackTargetId
         let held = stackHoverSince.map { Date().timeIntervalSince($0) } ?? 0
+        let livePlacement = gridStore.placement(id: placementId)
 
-        draggingItemId = nil
-        stackTargetId = nil
-        stackHoverSince = nil
-        edgeFlipDir = 0
-        edgeFlipSince = nil
-        dragExtraPage = false
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            draggingItemId = nil
+            dragTiltAngle = 0
+            stackTargetId = nil
+            stackHoverSince = nil
+            edgeFlipDir = 0
+            edgeFlipSince = nil
+            dragExtraPage = false
+        }
+
+        guard let placement = livePlacement else { return }
 
         // Stack into folder if a 1x1 app was held over another 1x1 app or dropped onto a folder
         if let draggedAppKey = placement.appKey,
@@ -995,12 +1099,12 @@ struct LCSpringBoardView: View {
             }
         }
 
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
             gridStore.move(
                 id: placement.id,
-                toPage: pageIndex,
-                col: dragTargetCol,
-                row: dragTargetRow,
+                toPage: placement.page,
+                col: placement.col,
+                row: placement.row,
                 cols: cols,
                 rows: rows,
                 persist: true
@@ -1531,6 +1635,18 @@ struct LCSpringBoardView: View {
                         } label: {
                             Label(lcUI("edit_home_screen"), systemImage: "square.grid.2x2")
                         }
+                        Button {
+                            LCCustomAppIconPickerPresenter.shared.presentPicker(for: appKey(model))
+                        } label: {
+                            Label("Đổi icon (Ảnh / GIF / Video)", systemImage: "photo.on.rectangle.angled")
+                        }
+                        if customIconManager.entry(for: appKey(model)) != nil {
+                            Button(role: .destructive) {
+                                customIconManager.removeCustomIcon(for: appKey(model))
+                            } label: {
+                                Label("Khôi phục icon gốc", systemImage: "arrow.counterclockwise")
+                            }
+                        }
                         // Dock (Hotbar): pin/unpin this app (max 4 apps, like iOS).
                         if dockStore.contains(model, in: apps) {
                             Button(role: .destructive) {
@@ -1630,7 +1746,7 @@ struct LCSpringBoardView: View {
             }
         }
         .frame(width: iconDimension + 16)
-        .rotationEffect(.degrees(jiggleAngle))
+        .rotationEffect(.degrees(jiggleAngle + deviceIconAngle))
         .contentShape(Rectangle())
         .onTapGesture {
             if isEditing {
@@ -1644,11 +1760,26 @@ struct LCSpringBoardView: View {
     @ViewBuilder
     private func styledAppIcon(_ model: LCAppModel, size: CGFloat) -> some View {
         let radius = size * 0.225
+        let key = appKey(model)
+        let customEntry = customIconManager.entry(for: key)
+        let customURL = customEntry != nil ? customIconManager.fileURL(for: key) : nil
         let useDarkArtwork = false // icon-shape styles removed: always the default artwork
         let uiImg = model.appInfo.iconIsDarkIcon(useDarkArtwork)
 
         return Group {
-            if let uiImg {
+            if let customEntry, let customURL {
+                if customEntry.mediaType == "gif" {
+                    LCAnimatedGIFWallpaperView(url: customURL, fitMode: "fill")
+                        .id("appgif-\(key)-\(customEntry.version)")
+                } else if customEntry.mediaType == "video" {
+                    LCVideoWallpaperView(url: customURL, pauseWhenGuestVisible: false)
+                        .id("appvid-\(key)-\(customEntry.version)")
+                } else if let customImg = UIImage(contentsOfFile: customURL.path) {
+                    Image(uiImage: customImg)
+                        .resizable()
+                        .scaledToFill()
+                }
+            } else if let uiImg {
                 Image(uiImage: uiImg)
                     .resizable()
                     .scaledToFill()
@@ -1670,14 +1801,7 @@ struct LCSpringBoardView: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay {
-            if false { // tinted icon style removed
-                accentColor
-                    .opacity(0.82)
-                    .blendMode(.color)
-                    .allowsHitTesting(false)
-            }
-        }
+        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
     }
@@ -2584,17 +2708,26 @@ struct LCVideoWallpaperView: UIViewRepresentable {
 
 struct LCAnimatedGIFWallpaperView: UIViewRepresentable {
     let url: URL
+    var fitMode: String = "fill"
 
     func makeUIView(context: Context) -> UIImageView {
         let imageView = UIImageView()
-        imageView.contentMode = .scaleAspectFill
+        imageView.contentMode = (fitMode == "fit") ? .scaleAspectFit : .scaleAspectFill
         imageView.clipsToBounds = true
         imageView.backgroundColor = .clear
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         loadGIF(into: imageView, url: url)
         return imageView
     }
 
     func updateUIView(_ uiView: UIImageView, context: Context) {
+        let targetMode: UIView.ContentMode = (fitMode == "fit") ? .scaleAspectFit : .scaleAspectFill
+        if uiView.contentMode != targetMode {
+            uiView.contentMode = targetMode
+        }
         if uiView.accessibilityIdentifier != url.path {
             loadGIF(into: uiView, url: url)
         }
@@ -2778,6 +2911,15 @@ private extension View {
     func lcGridDrag<G: Gesture>(enabled: Bool, gesture: G) -> some View {
         if enabled {
             self.highPriorityGesture(gesture)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func lcHoldToDrag<G: Gesture>(enabled: Bool, gesture: G) -> some View {
+        if enabled {
+            self.simultaneousGesture(gesture)
         } else {
             self
         }
