@@ -1281,7 +1281,11 @@ public struct MultitaskDockSwiftView: View {
                 }
 
                 ForEach(dockManager.apps) { app in
-                    AppIconView(app: app)
+                    AppIconView(
+                        app: app,
+                        isActive: dockManager.isAppActive(app),
+                        activeDotColor: Color(red: 48/255, green: 209/255, blue: 88/255)
+                    )
                 }
             }
         }
