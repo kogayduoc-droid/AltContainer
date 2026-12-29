@@ -1181,88 +1181,22 @@ public struct MultitaskDockSwiftView: View {
     /// Blue rounded-square chevron button when collapsed; gray Collapse +
     /// Minimize All + running AppIconView stack inside a dark rounded card when expanded.
     private var classicOriginalDockView: some View {
-        VStack(spacing: 8) {
+        let isHidden = dockManager.isDockHidden
+        return VStack(spacing: 8) {
             if dockManager.isCollapsed {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(
-                            LinearGradient(
-                                gradient: Gradient(colors: [
-                                    Color.blue.opacity(dockManager.isDockHidden ? 0.4 : 0.8),
-                                    Color.blue.opacity(dockManager.isDockHidden ? 0.3 : 0.6)
-                                ]),
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
-
-                    Image(systemName: dockManager.isDockHidden ? "eye.slash" : "chevron.up")
-                        .foregroundColor(.white)
-                        .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .bold))
-                        .shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 1)
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.white.opacity(dockManager.isDockHidden ? 0.2 : 0.3), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-                .onTapGesture {
-                    dockManager.toggleDockCollapse()
-                }
+                classicOriginalCollapsedButton
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        // Original CollapseButtonView
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.gray.opacity(0.8))
-                                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
-                            Image(systemName: "chevron.down")
-                                .foregroundColor(.white)
-                                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
-                        }
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
-                        )
-                        .onTapGesture {
-                            dockManager.toggleDockCollapse()
-                        }
-
-                        // Original MinimizeAllButtonView
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.gray.opacity(0.8))
-                                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
-                            Image(systemName: "rectangle.stack.badge.minus")
-                                .foregroundColor(.white)
-                                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
-                        }
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
-                        )
-                        .onTapGesture {
-                            dockManager.minimizeAllWindows()
-                        }
-
-                        ForEach(dockManager.apps) { app in
-                            AppIconView(app: app)
-                        }
-                    }
-                }
-                .clipped()
+                classicOriginalExpandedList
             }
         }
         .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 15)
-                .fill(Color.black.opacity(dockManager.isDockHidden ? 0.3 : 0.7))
+                .fill(Color.black.opacity(isHidden ? 0.3 : 0.7))
                 .overlay(
                     RoundedRectangle(cornerRadius: 15)
-                        .stroke(Color.white.opacity(dockManager.isDockHidden ? 0.1 : 0.3), lineWidth: 1)
+                        .stroke(Color.white.opacity(isHidden ? 0.1 : 0.3), lineWidth: 1)
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 15))
@@ -1289,6 +1223,69 @@ public struct MultitaskDockSwiftView: View {
                     }
                 }
         )
+    }
+
+    private var classicOriginalCollapsedButton: some View {
+        let iconSize = dockManager.adaptiveIconSize
+        let isHidden = dockManager.isDockHidden
+        let topColor = Color.blue.opacity(isHidden ? 0.4 : 0.8)
+        let bottomColor = Color.blue.opacity(isHidden ? 0.3 : 0.6)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: iconSize, height: iconSize)
+
+            Image(systemName: isHidden ? "eye.slash" : "chevron.up")
+                .foregroundColor(.white)
+                .font(.system(size: iconSize * 0.4, weight: .bold))
+                .shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 1)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(isHidden ? 0.2 : 0.3), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+        .onTapGesture {
+            dockManager.toggleDockCollapse()
+        }
+    }
+
+    private var classicOriginalExpandedList: some View {
+        let iconSize = dockManager.adaptiveIconSize
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.gray.opacity(0.8))
+                        .frame(width: iconSize, height: iconSize)
+                    Image(systemName: "chevron.down")
+                        .foregroundColor(.white)
+                        .font(.system(size: iconSize * 0.4, weight: .semibold))
+                }
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.2), lineWidth: 1))
+                .onTapGesture {
+                    dockManager.toggleDockCollapse()
+                }
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.gray.opacity(0.8))
+                        .frame(width: iconSize, height: iconSize)
+                    Image(systemName: "rectangle.stack.badge.minus")
+                        .foregroundColor(.white)
+                        .font(.system(size: iconSize * 0.4, weight: .semibold))
+                }
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.2), lineWidth: 1))
+                .onTapGesture {
+                    dockManager.minimizeAllWindows()
+                }
+
+                ForEach(dockManager.apps) { app in
+                    AppIconView(app: app)
+                }
+            }
+        }
+        .clipped()
     }
 
     /// Dim the collapsed handle after a short idle period (it stays
