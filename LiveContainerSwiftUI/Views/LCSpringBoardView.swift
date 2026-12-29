@@ -808,48 +808,14 @@ struct LCSpringBoardView: View {
                     )
                     .animation(.spring(response: 0.26, dampingFraction: 0.78), value: isDragged)
                     .animation(.spring(response: 0.22, dampingFraction: 0.76), value: stackTargetId)
-                    .lcGridDrag(
-                        enabled: isEditing,
-                        gesture: DragGesture(minimumDistance: 4, coordinateSpace: .named(coordSpace))
-                            .onChanged { value in
-                                handleGridDragChanged(
-                                    placementId: placement.id,
-                                    rect: rect,
-                                    value: value,
-                                    pageIndex: pageIndex,
-                                    pageWidth: geo.size.width,
-                                    padX: padX,
-                                    padTop: padTop,
-                                    cellW: cellW,
-                                    cellH: cellH,
-                                    colGap: colGap,
-                                    rowGap: rowGap,
-                                    cols: cols,
-                                    rows: rows
-                                )
-                            }
-                            .onEnded { _ in
-                                handleGridDragEnded(
-                                    placementId: placement.id,
-                                    pageIndex: pageIndex,
-                                    cols: cols,
-                                    rows: rows
-                                )
-                            }
-                    )
                     .lcHoldToDrag(
-                        enabled: !isEditing,
+                        enabled: true,
                         gesture: LongPressGesture(minimumDuration: 0.25)
                             .sequenced(before: DragGesture(minimumDistance: 12, coordinateSpace: .named(coordSpace)))
                             .onChanged { phase in
                                 if case .second(true, let dragValue?) = phase {
                                     let dist = hypot(dragValue.translation.width, dragValue.translation.height)
                                     guard draggingItemId != nil || dist >= 12 else { return }
-                                    if !isEditing {
-                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                            isEditing = true
-                                        }
-                                    }
                                     handleGridDragChanged(
                                         placementId: placement.id,
                                         rect: rect,
