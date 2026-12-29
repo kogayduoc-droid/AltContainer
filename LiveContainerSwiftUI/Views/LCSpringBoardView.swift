@@ -837,6 +837,47 @@ struct LCSpringBoardView: View {
                                 )
                             }
                     )
+                    .lcHoldToDrag(
+                        enabled: !isEditing,
+                        gesture: LongPressGesture(minimumDuration: 0.25)
+                            .sequenced(before: DragGesture(minimumDistance: 12, coordinateSpace: .named(coordSpace)))
+                            .onChanged { phase in
+                                if case .second(true, let dragValue?) = phase {
+                                    let dist = hypot(dragValue.translation.width, dragValue.translation.height)
+                                    guard draggingItemId != nil || dist >= 12 else { return }
+                                    if !isEditing {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                            isEditing = true
+                                        }
+                                    }
+                                    handleGridDragChanged(
+                                        placementId: placement.id,
+                                        rect: rect,
+                                        value: dragValue,
+                                        pageIndex: pageIndex,
+                                        pageWidth: geo.size.width,
+                                        padX: padX,
+                                        padTop: padTop,
+                                        cellW: cellW,
+                                        cellH: cellH,
+                                        colGap: colGap,
+                                        rowGap: rowGap,
+                                        cols: cols,
+                                        rows: rows
+                                    )
+                                }
+                            }
+                            .onEnded { phase in
+                                if case .second(true, _) = phase, draggingItemId == placement.id {
+                                    handleGridDragEnded(
+                                        placementId: placement.id,
+                                        pageIndex: pageIndex,
+                                        cols: cols,
+                                        rows: rows
+                                    )
+                                }
+                            }
+                    )
                 }
             }
             .coordinateSpace(name: coordSpace)
