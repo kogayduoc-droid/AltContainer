@@ -348,6 +348,7 @@ struct LCHomeWidgetView: View {
     let isEditing: Bool
     let jiggleAngle: Double
     var maxHeightOverride: CGFloat? = nil
+    var exactHeight: CGFloat? = nil
     var onMoveUp: (() -> Void)? = nil
     var onMoveDown: (() -> Void)? = nil
     var onRemove: () -> Void
@@ -361,6 +362,9 @@ struct LCHomeWidgetView: View {
     }
 
     private var resolvedHeight: CGFloat {
+        if let exactHeight {
+            return exactHeight
+        }
         let base = 146 * clampedScale
         if let maxH = maxHeightOverride {
             return min(base, maxH)

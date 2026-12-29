@@ -180,32 +180,21 @@ struct LCSpringBoardView: View {
     @State private var searchText = ""
     @State private var activeSheet: ActiveSheet?
 
-    // Drag-to-reorder custom order
-    @State private var customOrderIds: [String] = (LCUtils.appGroupUserDefault.stringArray(forKey: "LCiOS18CustomAppOrder") ?? [])
-    /// Persisted Home grid slots (nil = intentionally empty cell for free placement).
-    @State private var gridStoredSlots: [String?]? = lcLoadHomeGridSlots()
-    /// Persisted widget row slots (nil = intentionally empty widget row).
-    @State private var widgetRowSlots: [String?]? = lcLoadWidgetRowSlots()
-    @State private var widgetHoverRow: Int?
-    /// Unified Home slots mixing apps and widgets (nil = empty app cell,
-    /// "gap" = empty 2-unit row, "w:<id>" = widget, "app:"/"folder:" = app slot).
-    @State private var unifiedStoredSlots: [String?]? = lcLoadHomeUnifiedSlots()
-    @State private var draggingAppId: String?
-    // Drag-to-move widgets while editing the Home Screen
-    @State private var draggingWidgetId: String?
+    // Brand-new iOS 18 2D free-placement grid store (apps, folders, widgets & GIFs)
+    @ObservedObject private var gridStore = LCHomeGridStore.shared
 
-    // Home folders: drag an app onto another app / a folder to stack it.
-    @State private var draggingStackHoverId: String?
-    @State private var stackTracker = LCAppStackTracker()
+    // 2D Edit-mode drag state
+    @State private var draggingItemId: String? = nil
+    @State private var dragFingerPos: CGPoint = .zero
+    @State private var dragAnchorOffset: CGSize = .zero
+    @State private var dragTargetCol: Int = 0
+    @State private var dragTargetRow: Int = 0
+    @State private var stackTargetId: String? = nil
+    @State private var stackHoverSince: Date? = nil
+    @State private var edgeFlipDir: Int = 0
+    @State private var edgeFlipSince: Date? = nil
+    @State private var dragExtraPage: Bool = false
 
-    // Manual home-grid drag (edit mode): finger-tracked DragGesture +
-    // registered cell frames. Native onDrag/onDrop delivery misses drops
-    // on transparent empty cells, so placement is computed from geometry.
-    @State private var homeCellFrames: [Int: CGRect] = [:]
-    @State private var homeDraggingKey: String?
-    @State private var homeDragLocation: CGPoint = .zero
-    @State private var homeDragHoverIndex: Int?
-    @State private var homeDragHoverSince: Date?
     @State private var expandedFolderId: String?
     @State private var showingFolderRename = false
     @State private var folderRenameDraft = ""
@@ -297,756 +286,30 @@ struct LCSpringBoardView: View {
         model.appInfo.relativeBundlePath ?? model.bundleIdentifier
     }
 
-    private var apps: [LCAppModel] {
-        let base = sortManager.sortedApps
-        guard !customOrderIds.isEmpty else { return base }
-        let orderMap = Dictionary(uniqueKeysWithValues: customOrderIds.enumerated().map { ($1, $0) })
-        return base.sorted { a, b in
-            let ia = orderMap[appKey(a)] ?? Int.max
-            let ib = orderMap[appKey(b)] ?? Int.max
-            if ia != ib { return ia < ib }
-            return false
-        }
-    }
+    private var apps: [LCAppModel] { sortManager.sortedApps }
     private var hiddenApps: [LCAppModel] { sortManager.sortedHiddenApps }
 
-    private func groupedWidgetRows(_ widgets: [LCWidgetItem]) -> [[LCWidgetItem]] {
-        var rows: [[LCWidgetItem]] = []
-        var pendingSmall: [LCWidgetItem] = []
-        for w in widgets {
-            if w.size == .medium {
-                if !pendingSmall.isEmpty {
-                    rows.append(pendingSmall)
-                    pendingSmall = []
-                }
-                rows.append([w])
-            } else {
-                pendingSmall.append(w)
-                if pendingSmall.count == 2 {
-                    rows.append(pendingSmall)
-                    pendingSmall = []
-                }
-            }
-        }
-        if !pendingSmall.isEmpty {
-            rows.append(pendingSmall)
-        }
-        return rows
-    }
-
-    /// Widget rows for display, including intentional empty rows (nil) from
-    /// free placement. Persisted as row keys ("id1+id2") or nil per row.
-    private var widgetRows: [[LCWidgetItem]?] {
-        let flat = widgetStore.widgets
-        let byId = Dictionary(flat.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard let stored = widgetRowSlots else {
-            return groupedWidgetRows(flat).map { Optional($0) }
-        }
-        var result: [[LCWidgetItem]?] = []
-        var seen = Set<String>()
-        for item in stored {
-            guard let raw = item else {
-                result.append(nil)
-                continue
-            }
-            var ids = raw.split(separator: "+").map(String.init).filter { byId[$0] != nil }
-            if ids.contains(where: { byId[$0]?.size == .medium }) {
-                ids = [ids.first(where: { byId[$0]?.size == .medium })!]
-            }
-            ids = Array(ids.prefix(2))
-            let fresh = ids.filter { seen.insert($0).inserted }
-            if !fresh.isEmpty {
-                result.append(fresh.compactMap { byId[$0] })
-            }
-        }
-        for row in groupedWidgetRows(flat.filter { !seen.contains($0.id) }) {
-            result.append(row)
-        }
-        while result.last == nil {
-            result.removeLast()
-        }
-        return result
-    }
-
-    private func saveWidgetRowSlots(_ rows: [[LCWidgetItem]?]) {
-        let slots: [String?] = rows.map { $0?.map { $0.id }.joined(separator: "+") }
-        widgetRowSlots = slots
-        if let data = try? JSONEncoder().encode(slots) {
-            LCUtils.appGroupUserDefault.set(data, forKey: "LCiOS18HomeWidgetRowSlots_v1")
-        }
-    }
-
-    /// Rebuilds widget row slots from the flat order after a flat reorder
-    /// (drop onto a widget / context-menu moves), preserving empty-row slots.
-    private func rebuildWidgetRowSlotsAfterFlatReorder() {
-        let nilIndexes = widgetRows.enumerated().compactMap { $0.element == nil ? $0.offset : nil }
-        var rows: [[LCWidgetItem]?] = groupedWidgetRows(widgetStore.widgets).map { Optional($0) }
-        for idx in nilIndexes.sorted() {
-            rows.insert(nil, at: min(idx, rows.count))
-        }
-        while rows.last == nil {
-            rows.removeLast()
-        }
-        saveWidgetRowSlots(rows)
-    }
-
-    /// Moves a dragged widget into the empty widget row at the given global
-    /// row index (free placement, like apps).
-    private func moveWidgetToEmptyRow(draggedId: String, targetRow: Int) {
-        var rows = widgetRows
-        guard let dragged = widgetStore.widgets.first(where: { $0.id == draggedId }) else { return }
-        guard let srcRow = rows.firstIndex(where: { $0?.contains { $0.id == draggedId } ?? false }) else { return }
-        rows[srcRow] = rows[srcRow]!.filter { $0.id != draggedId }
-        if rows[srcRow]!.isEmpty {
-            rows[srcRow] = nil
-        }
-        if targetRow >= rows.count {
-            while rows.count <= targetRow {
-                rows.append(nil)
-            }
-        }
-        rows[targetRow] = [dragged]
-        while rows.last == nil {
-            rows.removeLast()
-        }
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-            saveWidgetRowSlots(rows)
-        }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    /// One slot on a Home page: either a single app, or a home folder
-    /// (a folder with ≥2 apps collapses into a single slot, like an iOS folder).
-    private enum HomeSlot: Identifiable {
-        case app(LCAppModel)
-        case folder(LCFolderItem)
-        /// Intentionally empty cell (free placement: an app was placed past it).
-        case empty(Int)
-
-        var id: String {
-            switch self {
-            case .app(let model): return "app-\(model.appInfo.relativeBundlePath ?? model.bundleIdentifier)"
-            case .folder(let folder): return "folder-\(folder.id)"
-            case .empty(let index): return "empty-\(index)"
-            }
-        }
-    }
-
-    private enum HomeRow: Identifiable {
-        case apps([(slot: HomeSlot, index: Int)])
-        case widgets([(widget: LCWidgetItem, index: Int)])
-        case gap(index: Int)
-
-        var id: String {
-            switch self {
-            case .apps(let cells): return "apps-\(cells.first?.index ?? 0)"
-            case .widgets(let widgets): return "widgets-\(widgets.map { $0.widget.id }.joined(separator: "+"))"
-            case .gap(let index): return "gap-\(index)"
-            }
-        }
-
-        /// Height units: app row = 1, widget/gap row = 2 (page budget = maxIconRowsPerPage).
-        var units: Int {
-            switch self {
-            case .apps: return 1
-            case .widgets, .gap: return 2
-            }
-        }
-    }
-
-    private struct HomePageModel {
-        var rows: [HomeRow]
-    }
-
-    // MARK: - Home grid slots (free placement with empty cells)
-
-    private func homeSlotKey(forAppKey key: String) -> String { "app:" + key }
-    private func folderSlotKey(_ id: String) -> String { "folder:" + id }
-
-    /// Display key for an app: its folder tile key when the app currently sits
-    /// in a collapsed folder (≥2 members), otherwise its own app key.
-    private func displaySlotKey(forApp model: LCAppModel, orderedApps: [LCAppModel]) -> String {
-        let key = appKey(model)
-        if let folder = folderStore.folder(containing: key),
-           folderStore.resolvedApps(in: folder, from: orderedApps).count >= 2 {
-            return folderSlotKey(folder.id)
-        }
-        return homeSlotKey(forAppKey: key)
-    }
-
-    /// Reconciles persisted grid slots (nil = empty cell) against the current
-    /// base display keys: stale keys drop, app/folder transitions map to the
-    /// current display key, missing keys append at the end, trailing empty
-    /// cells prune.
-    private func reconciledGridSlots(baseKeys: [String], orderedApps: [LCAppModel]) -> [String?] {
-        guard let stored = gridStoredSlots else {
-            return baseKeys.map { Optional($0) }
-        }
-        let appByKey = Dictionary(orderedApps.map { (appKey($0), $0) }, uniquingKeysWith: { first, _ in first })
-        var result: [String?] = []
-        var seen = Set<String>()
-        for item in stored {
-            guard let raw = item else {
-                result.append(nil)
-                continue
-            }
-            var resolved: String? = nil
-            if raw.hasPrefix("app:") {
-                let k = String(raw.dropFirst(4))
-                if let app = appByKey[k] {
-                    resolved = displaySlotKey(forApp: app, orderedApps: orderedApps)
-                }
-            } else if raw.hasPrefix("folder:") {
-                let fid = String(raw.dropFirst(7))
-                if let folder = folderStore.folder(id: fid) {
-                    if folderStore.resolvedApps(in: folder, from: orderedApps).count >= 2 {
-                        resolved = raw
-                    } else if let firstKey = folder.appKeys.first(where: { appByKey[$0] != nil }),
-                              let app = appByKey[firstKey] {
-                        resolved = displaySlotKey(forApp: app, orderedApps: orderedApps)
-                    }
-                }
-            }
-            if let resolved, seen.insert(resolved).inserted {
-                result.append(resolved)
-            }
-        }
-        for k in baseKeys where !seen.contains(k) {
-            result.append(k)
-            seen.insert(k)
-        }
-        while result.last == nil {
-            result.removeLast()
-        }
-        return result
-    }
-
-    private func saveGridSlots(_ slots: [String?]) {
-        gridStoredSlots = slots
-        if let data = try? JSONEncoder().encode(slots) {
-            LCUtils.appGroupUserDefault.set(data, forKey: "LCiOS18HomeGridSlots_v1")
-        }
-    }
-
-    private func currentGridSlotKeys() -> [String?] {
-        displaySlots.map { slot -> String? in
-            switch slot {
-            case .app(let model): return homeSlotKey(forAppKey: appKey(model))
-            case .folder(let folder): return folderSlotKey(folder.id)
-            case .empty: return nil
-            }
-        }
-    }
-
-    /// Keeps the legacy app-level custom order in sync with the grid so other
-    /// features (folder member order, Dock fallback, sorting) stay consistent.
-    private func syncCustomOrder(from slots: [String?]) {
-        var order: [String] = []
-        var seen = Set<String>()
-        for item in slots {
-            guard let raw = item else { continue }
-            if raw.hasPrefix("app:") {
-                let k = String(raw.dropFirst(4))
-                if seen.insert(k).inserted { order.append(k) }
-            } else if raw.hasPrefix("folder:") {
-                let fid = String(raw.dropFirst(7))
-                if let folder = folderStore.folder(id: fid) {
-                    for k in folder.appKeys where seen.insert(k).inserted {
-                        order.append(k)
-                    }
-                }
-            }
-        }
-        for app in apps {
-            let k = appKey(app)
-            if seen.insert(k).inserted { order.append(k) }
-        }
-        customOrderIds = order
-        LCUtils.appGroupUserDefault.set(order, forKey: "LCiOS18CustomAppOrder")
-    }
-
-    /// Moves a dragged app (or its folder tile) to a target grid index,
-    /// padding with empty cells when the target lies past the last item.
-    private func moveHomeSlot(draggedAppKey: String, toGridIndex target: Int) {
-        var slots = currentGridSlotKeys()
-        let draggedDisplayKey: String
-        if let folder = folderStore.folder(containing: draggedAppKey),
-           folderStore.resolvedApps(in: folder, from: apps).count >= 2 {
-            draggedDisplayKey = folderSlotKey(folder.id)
-        } else {
-            draggedDisplayKey = homeSlotKey(forAppKey: draggedAppKey)
-        }
-        guard let from = slots.firstIndex(of: draggedDisplayKey) else { return }
-        if target >= slots.count {
-            while slots.count <= target {
-                slots.append(nil)
-            }
-        }
-        slots.remove(at: from)
-        slots.insert(draggedDisplayKey, at: min(target, slots.count))
-        while slots.last == nil {
-            slots.removeLast()
-        }
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-            saveGridSlots(slots)
-        }
-        syncCustomOrder(from: slots)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    /// Flat display order: apps in grid order (with intentional empty cells),
-    /// each collapsed home folder (≥2 existing members) as a single slot.
-    private var displaySlots: [HomeSlot] {
-        let orderedApps = apps
-        var slotByKey: [String: HomeSlot] = [:]
-        var baseKeys: [String] = []
-        var seenFolderIds = Set<String>()
-        for app in orderedApps {
-            let key = appKey(app)
-            if let folder = folderStore.folder(containing: key),
-               folderStore.resolvedApps(in: folder, from: orderedApps).count >= 2 {
-                if seenFolderIds.insert(folder.id).inserted {
-                    let sk = folderSlotKey(folder.id)
-                    baseKeys.append(sk)
-                    slotByKey[sk] = .folder(folder)
-                }
-            } else {
-                let sk = homeSlotKey(forAppKey: key)
-                baseKeys.append(sk)
-                slotByKey[sk] = .app(app)
-            }
-        }
-        let grid = reconciledGridSlots(baseKeys: baseKeys, orderedApps: orderedApps)
-        return grid.enumerated().map { idx, key in
-            guard let key, let slot = slotByKey[key] else { return .empty(idx) }
-            return slot
-        }
-    }
-
-    private var maxWidgetRowsPerPage: Int {
-        isCompactLandscape ? 1 : 2
-    }
-
-    private var maxIconRowsPerPage: Int {
+    private var gridRowCount: Int {
         if isCompactLandscape { return 3 }
-        return 5
+        if isWideLayout { return 5 }
+        return 6
     }
 
-    private func appSlotCapacity(forWidgetRows wRows: Int) -> Int {
-        // Portrait: a widget row takes the height of 2 icon rows.
-        // Compact landscape: the widget row is height-capped (~1 icon row), so a
-        // landscape page holds the widget plus the first rows of icons and the
-        // rest flows to the next landscape page (fill-first, never skip ahead).
-        let rowsPerWidgetRow = isCompactLandscape ? 1 : 2
-        let remainingIconRows = max(0, maxIconRowsPerPage - wRows * rowsPerWidgetRow)
-        return remainingIconRows * columnCount
+    private var homePageCount: Int {
+        max(1, gridStore.pageCount + (dragExtraPage ? 1 : 0))
     }
 
-    // MARK: - Unified free-placement slots (apps + widgets on one page)
+    private var pageCount: Int { homePageCount + 1 }
 
-    private func saveUnifiedSlots(_ slots: [String?]) {
-        unifiedStoredSlots = slots
-        if let data = try? JSONEncoder().encode(slots) {
-            LCUtils.appGroupUserDefault.set(data, forKey: "LCiOS18HomeUnifiedSlots_v1")
-        }
-        syncCustomOrder(from: slots)
+    private func syncGrid() {
+        gridStore.sync(
+            apps: apps,
+            folders: folderStore.folders,
+            widgets: widgetStore.widgets,
+            cols: columnCount,
+            rows: gridRowCount
+        )
     }
-
-    private func pruneTrailingUnified(_ slots: inout [String?]) {
-        while let last = slots.last, last == nil || last == "gap" {
-            slots.removeLast()
-        }
-    }
-
-    private func seedUnifiedSlots() -> [String?] {
-        var out: [String?] = []
-        for row in widgetRows {
-            if let row {
-                for w in row {
-                    out.append("w:" + w.id)
-                }
-            } else {
-                out.append("gap")
-            }
-        }
-        out.append(contentsOf: currentGridSlotKeys())
-        pruneTrailingUnified(&out)
-        return out
-    }
-
-    private func reconciledUnifiedSlots() -> [String?] {
-        guard let stored = unifiedStoredSlots else {
-            return seedUnifiedSlots()
-        }
-        let orderedApps = apps
-        let appByKey = Dictionary(orderedApps.map { (appKey($0), $0) }, uniquingKeysWith: { first, _ in first })
-        let widgetIds = Set(widgetStore.widgets.map { $0.id })
-        var result: [String?] = []
-        var seen = Set<String>()
-        for item in stored {
-            guard let raw = item else {
-                result.append(nil)
-                continue
-            }
-            if raw == "gap" {
-                result.append("gap")
-                continue
-            }
-            if raw.hasPrefix("w:") {
-                let wid = String(raw.dropFirst(2))
-                if widgetIds.contains(wid), seen.insert(raw).inserted {
-                    result.append(raw)
-                }
-                continue
-            }
-            var resolved: String? = nil
-            if raw.hasPrefix("app:") {
-                let k = String(raw.dropFirst(4))
-                if let app = appByKey[k] {
-                    resolved = displaySlotKey(forApp: app, orderedApps: orderedApps)
-                }
-            } else if raw.hasPrefix("folder:") {
-                let fid = String(raw.dropFirst(7))
-                if let folder = folderStore.folder(id: fid) {
-                    if folderStore.resolvedApps(in: folder, from: orderedApps).count >= 2 {
-                        resolved = raw
-                    } else if let firstKey = folder.appKeys.first(where: { appByKey[$0] != nil }),
-                              let app = appByKey[firstKey] {
-                        resolved = displaySlotKey(forApp: app, orderedApps: orderedApps)
-                    }
-                }
-            }
-            if let resolved, seen.insert(resolved).inserted {
-                result.append(resolved)
-            }
-        }
-        // Missing widgets first (flat order), then missing apps (display order).
-        for w in widgetStore.widgets where !seen.contains("w:" + w.id) {
-            let key = "w:" + w.id
-            result.append(key)
-            seen.insert(key)
-        }
-        for app in orderedApps {
-            let dk = displaySlotKey(forApp: app, orderedApps: orderedApps)
-            if seen.insert(dk).inserted {
-                result.append(dk)
-            }
-        }
-        pruneTrailingUnified(&result)
-        return result
-    }
-
-    private func homeSlot(forUnifiedKey key: String, orderedApps: [LCAppModel]) -> HomeSlot? {
-        if key.hasPrefix("app:") {
-            let k = String(key.dropFirst(4))
-            return orderedApps.first(where: { appKey($0) == k }).map { HomeSlot.app($0) }
-        }
-        if key.hasPrefix("folder:") {
-            let fid = String(key.dropFirst(7))
-            return folderStore.folder(id: fid).map { HomeSlot.folder($0) }
-        }
-        return nil
-    }
-
-    /// Unified slots grouped into visual rows: consecutive app/empty entries
-    /// chunk into app rows of `columnCount`; widgets form their own rows
-    /// (two consecutive small widgets share a row, like before).
-    private var unifiedRows: [HomeRow] {
-        let slots = reconciledUnifiedSlots()
-        let orderedApps = apps
-        let widgetById = Dictionary(widgetStore.widgets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var rows: [HomeRow] = []
-        var buffer: [(slot: HomeSlot, index: Int)] = []
-
-        func flushApps() {
-            guard !buffer.isEmpty else { return }
-            var start = 0
-            while start < buffer.count {
-                let end = min(start + columnCount, buffer.count)
-                rows.append(.apps(Array(buffer[start..<end])))
-                start = end
-            }
-            buffer.removeAll()
-        }
-
-        for (idx, raw) in slots.enumerated() {
-            switch raw {
-            case .none:
-                buffer.append((slot: .empty(idx), index: idx))
-            case .some(let value) where value == "gap":
-                flushApps()
-                rows.append(.gap(index: idx))
-            case .some(let value) where value.hasPrefix("w:"):
-                let wid = String(value.dropFirst(2))
-                guard let widget = widgetById[wid] else { continue }
-                if widget.size == .medium {
-                    flushApps()
-                    rows.append(.widgets([(widget: widget, index: idx)]))
-                } else if buffer.isEmpty, case .widgets(let lastRow) = rows.last, lastRow.count == 1, lastRow.first?.widget.size == .small {
-                    rows[rows.count - 1] = .widgets(lastRow + [(widget: widget, index: idx)])
-                } else {
-                    flushApps()
-                    rows.append(.widgets([(widget: widget, index: idx)]))
-                }
-            case .some(let value):
-                buffer.append((slot: homeSlot(forUnifiedKey: value, orderedApps: orderedApps) ?? .empty(idx), index: idx))
-            }
-        }
-        flushApps()
-        return rows
-    }
-
-    private func moveUnifiedSlot(from: Int, to target: Int) {
-        var slots = reconciledUnifiedSlots()
-        guard slots.indices.contains(from) else { return }
-        if target >= slots.count {
-            while slots.count <= target {
-                slots.append(nil)
-            }
-        }
-        let item = slots.remove(at: from)
-        slots.insert(item, at: min(target, slots.count))
-        pruneTrailingUnified(&slots)
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-            saveUnifiedSlots(slots)
-        }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    private func moveUnifiedApp(draggedAppKey: String, toIndex target: Int) {
-        let draggedDisplayKey: String
-        if let folder = folderStore.folder(containing: draggedAppKey),
-           folderStore.resolvedApps(in: folder, from: apps).count >= 2 {
-            draggedDisplayKey = folderSlotKey(folder.id)
-        } else {
-            draggedDisplayKey = homeSlotKey(forAppKey: draggedAppKey)
-        }
-        guard let from = reconciledUnifiedSlots().firstIndex(of: draggedDisplayKey) else { return }
-        moveUnifiedSlot(from: from, to: target)
-    }
-
-    private func moveUnifiedWidget(widgetId: String, toIndex target: Int) {
-        guard let from = reconciledUnifiedSlots().firstIndex(of: "w:" + widgetId) else { return }
-        moveUnifiedSlot(from: from, to: target)
-    }
-
-    private func moveUnifiedWidgetByEntryOffset(_ widgetId: String, _ offset: Int) {
-        var slots = reconciledUnifiedSlots()
-        let key = "w:" + widgetId
-        guard let idx = slots.firstIndex(of: key) else { return }
-        let widgetIndexes = slots.enumerated().compactMap { ($0.element?.hasPrefix("w:") ?? false) ? $0.offset : nil }
-        guard let pos = widgetIndexes.firstIndex(of: idx) else { return }
-        let targetPos = pos + offset
-        guard widgetIndexes.indices.contains(targetPos) else { return }
-        slots.swapAt(idx, widgetIndexes[targetPos])
-        pruneTrailingUnified(&slots)
-        saveUnifiedSlots(slots)
-    }
-
-    private func moveUnifiedWidgetToFirstEntry(_ widgetId: String) {
-        var slots = reconciledUnifiedSlots()
-        let key = "w:" + widgetId
-        guard let idx = slots.firstIndex(of: key) else { return }
-        slots.remove(at: idx)
-        if let firstWidget = slots.firstIndex(where: { $0?.hasPrefix("w:") ?? false }) {
-            slots.insert(key, at: firstWidget)
-        } else {
-            slots.insert(key, at: 0)
-        }
-        pruneTrailingUnified(&slots)
-        saveUnifiedSlots(slots)
-    }
-
-    // MARK: - Manual home-grid drag (edit mode, finger-tracked)
-
-    private func homeDragGesture(key: String) -> some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .named("lcHomeCoords"))
-            .onChanged { value in
-                updateHomeDrag(key: key, location: value.location)
-            }
-            .onEnded { _ in
-                endHomeDrag()
-            }
-    }
-
-    private func updateHomeDrag(key: String, location: CGPoint) {
-        if homeDraggingKey == nil {
-            homeDraggingKey = key
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            if !isEditing {
-                isEditing = true
-            }
-        }
-        homeDragLocation = location
-        let pageCells = homeCellFrames.filter { ($0.key / 100000) == page }
-        let hovered: Int?
-        if let rawKey = pageCells
-            .filter({ $0.value.contains(location) })
-            .min(by: { $0.value.width * $0.value.height < $1.value.width * $1.value.height })?.key {
-            hovered = rawKey % 100000
-        } else if let nearest = pageCells
-            .map({ ($0.key, hypot($0.value.midX - location.x, $0.value.midY - location.y)) })
-            .filter({ $0.1 < 56 })
-            .min(by: { $0.1 < $1.1 })?.0 {
-            hovered = nearest % 100000
-        } else {
-            hovered = nil
-        }
-        if hovered != homeDragHoverIndex {
-            homeDragHoverIndex = hovered
-            homeDragHoverSince = hovered != nil ? Date() : nil
-            if hovered != nil {
-                UISelectionFeedbackGenerator().selectionChanged()
-            }
-            refreshHomeDragHoverHighlight()
-        }
-    }
-
-    private func refreshHomeDragHoverHighlight() {
-        widgetHoverRow = nil
-        guard homeDraggingKey != nil, let idx = homeDragHoverIndex else {
-            draggingStackHoverId = nil
-            return
-        }
-        let slots = reconciledUnifiedSlots()
-        guard slots.indices.contains(idx), let raw = slots[idx] else {
-            draggingStackHoverId = "empty-\(idx)"
-            return
-        }
-        if raw == "gap" {
-            widgetHoverRow = idx
-            draggingStackHoverId = "empty-\(idx)"
-        } else if raw.hasPrefix("folder:") {
-            draggingStackHoverId = "folder-" + String(raw.dropFirst(7))
-        } else if raw.hasPrefix("app:") {
-            draggingStackHoverId = String(raw.dropFirst(4))
-        } else {
-            draggingStackHoverId = "empty-\(idx)"
-        }
-    }
-
-    private func endHomeDrag() {
-        let key = homeDraggingKey
-        let target = homeDragHoverIndex
-        let held = homeDragHoverSince.map { Date().timeIntervalSince($0) } ?? 0
-        homeDraggingKey = nil
-        homeDragHoverIndex = nil
-        homeDragHoverSince = nil
-        draggingStackHoverId = nil
-        widgetHoverRow = nil
-        guard let key = key, let target = target else { return }
-
-        let slots = reconciledUnifiedSlots()
-        let isPlainApp = !key.hasPrefix("folder:") && !key.hasPrefix("w:")
-
-        // Hold an app over another app/folder briefly to stack (like iOS).
-        if isPlainApp, held >= 0.45, slots.indices.contains(target), let raw = slots[target] {
-            if raw.hasPrefix("app:") {
-                let targetKey = String(raw.dropFirst(4))
-                if targetKey != key {
-                    stackDraggedApp(key, ontoKey: targetKey)
-                    return
-                }
-            } else if raw.hasPrefix("folder:") {
-                let fid = String(raw.dropFirst(7))
-                if let folder = folderStore.folder(id: fid),
-                   let first = folderStore.resolvedApps(in: folder, from: apps).first {
-                    stackDraggedApp(key, ontoKey: appKey(first))
-                    return
-                }
-            }
-        }
-
-        if key.hasPrefix("folder:") {
-            if let from = slots.firstIndex(of: key) {
-                moveUnifiedSlot(from: from, to: target)
-            }
-        } else if key.hasPrefix("w:") {
-            moveUnifiedWidget(widgetId: String(key.dropFirst(2)), toIndex: target)
-        } else {
-            moveUnifiedApp(draggedAppKey: key, toIndex: target)
-        }
-    }
-
-    @ViewBuilder
-    private func homeDragPreview(key: String) -> some View {
-        Group {
-            if key.hasPrefix("folder:") {
-                let fid = String(key.dropFirst(7))
-                if let folder = folderStore.folder(id: fid) {
-                    folderPreviewIcon(folder)
-                }
-            } else if key.hasPrefix("w:") {
-                let wid = String(key.dropFirst(2))
-                let widget = widgetStore.widgets.first(where: { $0.id == wid })
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.white.opacity(0.92))
-                    Image(systemName: widgetSymbol(widget?.kind))
-                        .font(.system(size: 30, weight: .medium))
-                        .foregroundColor(.black.opacity(0.6))
-                }
-                .frame(width: 130, height: 86)
-            } else if let model = apps.first(where: { appKey($0) == key }) {
-                styledAppIcon(model, size: iconDimension)
-            }
-        }
-        .scaleEffect(1.18)
-        .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
-    }
-
-    private func widgetSymbol(_ kind: LCWidgetKind?) -> String {
-        switch kind {
-        case .some(.media): return "photo.on.rectangle.angled"
-        case .some(.weather): return "cloud.sun.fill"
-        case .some(.appStatus): return "square.grid.2x2.fill"
-        case .some(.clock): return "clock.fill"
-        case .some(.battery): return "battery.100"
-        case .none: return "square.grid.2x2"
-        }
-    }
-
-    private func folderPreviewIcon(_ folder: LCFolderItem) -> some View {
-        let members = folderStore.resolvedApps(in: folder, from: apps)
-        let cellGap: CGFloat = 4
-        let cell: CGFloat = max(18, floor((iconDimension - 12 - cellGap) / 2))
-        return VStack(spacing: cellGap) {
-            HStack(spacing: cellGap) {
-                folderMiniCell(members, index: 0, size: cell)
-                folderMiniCell(members, index: 1, size: cell)
-            }
-            HStack(spacing: cellGap) {
-                folderMiniCell(members, index: 2, size: cell)
-                folderMiniCell(members, index: 3, size: cell)
-            }
-        }
-        .padding(6)
-        .frame(width: iconDimension, height: iconDimension)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: iconDimension * 0.225, style: .continuous))
-    }
-
-    /// Unified pagination: rows pack into pages by height units (app row = 1,
-    /// widget/gap row = 2; page budget = maxIconRowsPerPage). Apps and widgets
-    /// can therefore sit anywhere on a page, with intentional gaps.
-    private var homePages: [HomePageModel] {
-        var pages: [HomePageModel] = []
-        var current: [HomeRow] = []
-        var used = 0
-        let capacity = maxIconRowsPerPage
-        for row in unifiedRows {
-            if used + row.units > capacity && !current.isEmpty {
-                pages.append(HomePageModel(rows: current))
-                current = []
-                used = 0
-            }
-            current.append(row)
-            used += row.units
-        }
-        pages.append(HomePageModel(rows: current))
-        return pages
-    }
-
-    private var pageCount: Int { homePages.count + 1 }
 
     private var spotlightResults: [LCAppModel] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1066,7 +329,7 @@ struct LCSpringBoardView: View {
 
                 if isLandscape {
                     HStack(spacing: 0) {
-                        if page < homePages.count {
+                        if page < homePageCount {
                             leftLandscapeDock
                                 .transition(.move(edge: .leading).combined(with: .opacity))
                         }
@@ -1074,8 +337,8 @@ struct LCSpringBoardView: View {
                         TabView(selection: $page) {
                             ForEach(0..<pageCount, id: \.self) { index in
                                 Group {
-                                    if index < homePages.count {
-                                        homeGridPage(homePages[index], pageIndex: index)
+                                    if index < homePageCount {
+                                        homeGridPage(pageIndex: index)
                                     } else {
                                         appLibraryPage
                                     }
@@ -1091,8 +354,8 @@ struct LCSpringBoardView: View {
                         TabView(selection: $page) {
                             ForEach(0..<pageCount, id: \.self) { index in
                                 Group {
-                                    if index < homePages.count {
-                                        homeGridPage(homePages[index], pageIndex: index)
+                                    if index < homePageCount {
+                                        homeGridPage(pageIndex: index)
                                     } else {
                                         appLibraryPage
                                     }
@@ -1103,9 +366,9 @@ struct LCSpringBoardView: View {
                         .tabViewStyle(.page(indexDisplayMode: .never))
 
                         bottomArea
-                            .opacity(page < homePages.count ? 1 : 0)
-                            .offset(y: page < homePages.count ? 0 : 28)
-                            .allowsHitTesting(page < homePages.count)
+                            .opacity(page < homePageCount ? 1 : 0)
+                            .offset(y: page < homePageCount ? 0 : 28)
+                            .allowsHitTesting(page < homePageCount)
                             .animation(.easeOut(duration: 0.22), value: page)
                     }
                 }
@@ -1139,22 +402,29 @@ struct LCSpringBoardView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(90)
             }
-
-            if let dragKey = homeDraggingKey {
-                homeDragPreview(key: dragKey)
-                    .position(x: homeDragLocation.x, y: homeDragLocation.y)
-                    .allowsHitTesting(false)
-                    .zIndex(80)
-            }
         }
-        .coordinateSpace(name: "lcHomeCoords")
-        .onPreferenceChange(LCHomeCellFrameKey.self) { homeCellFrames = $0 }
+        .onAppear {
+            syncGrid()
+        }
+        .onChange(of: apps.count) { _ in
+            syncGrid()
+        }
+        .onChange(of: folderStore.folders) { _ in
+            syncGrid()
+        }
+        .onChange(of: widgetStore.widgets) { _ in
+            syncGrid()
+        }
+        .onChange(of: isLandscape) { _ in
+            syncGrid()
+        }
         .background {
             GeometryReader { geo in
                 Color.clear
                     .onAppear {
                         screenHeight = geo.size.height
                         isLandscape = geo.size.width > geo.size.height
+                        syncGrid()
                     }
                     .onChange(of: geo.size) { newSize in
                         screenHeight = newSize.height
@@ -1399,154 +669,359 @@ struct LCSpringBoardView: View {
         }
     }
 
-    // MARK: - Home Grid Page (Fixed iPhone-style Paged Layout, No Vertical Scroll)
+    // MARK: - Brand-New iOS 18 2D Free-Placement Home Grid Page
 
-    private func homeGridPage(_ pageModel: HomePageModel, pageIndex: Int) -> some View {
-        let usedUnits = pageModel.rows.reduce(0) { $0 + $1.units }
-        let remainingUnits = max(0, maxIconRowsPerPage - usedUnits)
-        // Last unified entry index shown on this page (-1 when the page is empty).
-        let pageLastEntryIndex = pageModel.rows.reduce(-1) { result, row in
-            switch row {
-            case .apps(let cells): return max(result, cells.last?.index ?? result)
-            case .widgets(let widgets): return max(result, widgets.last?.index ?? result)
-            case .gap(let idx): return max(result, idx)
-            }
-        }
+    private func gridCellRect(
+        col: Int,
+        row: Int,
+        colSpan: Int,
+        rowSpan: Int,
+        padX: CGFloat,
+        padTop: CGFloat,
+        cellW: CGFloat,
+        cellH: CGFloat,
+        colGap: CGFloat,
+        rowGap: CGFloat
+    ) -> CGRect {
+        let x = padX + CGFloat(col) * (cellW + colGap)
+        let y = padTop + CGFloat(row) * (cellH + rowGap)
+        let w = CGFloat(colSpan) * cellW + CGFloat(max(0, colSpan - 1)) * colGap
+        let h = CGFloat(rowSpan) * cellH + CGFloat(max(0, rowSpan - 1)) * rowGap
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
 
-        return VStack(spacing: isCompactLandscape ? 10 : 14) {
-            ForEach(pageModel.rows) { row in
-                switch row {
-                case .apps(let cells):
-                    LazyVGrid(columns: iconColumns, spacing: isCompactLandscape ? 12 : (isWideLayout ? 24 : 16)) {
-                        ForEach(Array(cells.enumerated()), id: \.element.slot.id) { localIdx, cell in
-                            homeSlotView(cell.slot, index: localIdx, gridIndex: cell.index, pageIndex: pageIndex)
+    private func homeGridPage(pageIndex: Int) -> some View {
+        let cols = columnCount
+        let rows = gridRowCount
+        let padX: CGFloat = isWideLayout ? 32 : 18
+        let padTop: CGFloat = isCompactLandscape ? 6 : 10
+        let padBottom: CGFloat = isLandscape ? 8 : 158
+        let colGap: CGFloat = isCompactLandscape ? 10 : (isWideLayout ? 18 : 12)
+        let rowGap: CGFloat = isCompactLandscape ? 8 : (isWideLayout ? 14 : 10)
+        let coordSpace = "lcGridPage-\(pageIndex)"
+
+        let appByKey = Dictionary(apps.map { (appKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let folderById = Dictionary(folderStore.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let widgetById = Dictionary(widgetStore.widgets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pagePlacements = gridStore.placements(onPage: pageIndex)
+
+        return GeometryReader { geo in
+            let gridW = max(1, geo.size.width - padX * 2)
+            let gridH = max(1, geo.size.height - padTop - padBottom)
+            let cellW = max(44, (gridW - colGap * CGFloat(max(0, cols - 1))) / CGFloat(max(1, cols)))
+            let cellH = max(56, (gridH - rowGap * CGFloat(max(0, rows - 1))) / CGFloat(max(1, rows)))
+
+            ZStack(alignment: .topLeading) {
+                // Full-page tap / long-press backdrop for entering & exiting Edit Mode
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.45) {
+                        if !isEditing {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                isEditing = true
+                            }
                         }
                     }
-                    .padding(.horizontal, isWideLayout ? 32 : 18)
-                case .widgets(let widgets):
-                    widgetRowView(widgets, pageIndex: pageIndex)
-                        .padding(.horizontal, isWideLayout ? 32 : 18)
-                case .gap(let idx):
-                    emptyWidgetRow(rowIndex: idx, pageIndex: pageIndex)
-                        .padding(.horizontal, isWideLayout ? 32 : 18)
-                }
-            }
+                    .onTapGesture {
+                        if isEditing {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                isEditing = false
+                            }
+                        }
+                    }
 
-            // Trailing empty app rows fill the rest of EVERY page (not just
-            // the last): drop targets so apps and widgets can be placed in
-            // the empty space below the content anywhere on the page.
-            // Dropping there inserts entries which then re-paginate.
-            ForEach(0..<remainingUnits, id: \.self) { unit in
-                LazyVGrid(columns: iconColumns, spacing: isCompactLandscape ? 12 : (isWideLayout ? 24 : 16)) {
-                    ForEach(0..<columnCount, id: \.self) { col in
-                        emptyDropCell(gridIndex: pageLastEntryIndex + 1 + unit * columnCount + col, pageIndex: pageIndex)
+                // Subtle empty-cell guides while actively dragging so free placement targets are obvious
+                if isEditing && draggingItemId != nil {
+                    ForEach(0..<rows, id: \.self) { r in
+                        ForEach(0..<cols, id: \.self) { c in
+                            let rct = gridCellRect(col: c, row: r, colSpan: 1, rowSpan: 1, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
+                            RoundedRectangle(cornerRadius: iconDimension * 0.225, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.20), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                                .frame(width: min(iconDimension, rct.width), height: min(iconDimension, rct.height))
+                                .position(x: rct.midX, y: rct.midY)
+                                .allowsHitTesting(false)
+                        }
+                    }
+
+                    // Live landing-slot preview under the dragged item
+                    if let dragId = draggingItemId,
+                       let active = pagePlacements.first(where: { $0.id == dragId }) {
+                        let targetRect = gridCellRect(col: active.col, row: active.row, colSpan: active.colSpan, rowSpan: active.rowSpan, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
+                        RoundedRectangle(cornerRadius: active.isWidget ? 22 : iconDimension * 0.24, style: .continuous)
+                            .fill(Color.white.opacity(0.18))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: active.isWidget ? 22 : iconDimension * 0.24, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.2)
+                            }
+                            .frame(width: targetRect.width, height: targetRect.height)
+                            .position(x: targetRect.midX, y: targetRect.midY)
+                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: active)
+                            .allowsHitTesting(false)
                     }
                 }
-                .padding(.horizontal, isWideLayout ? 32 : 18)
-            }
 
-            Spacer(minLength: 0)
+                // All placed items (apps, folders, small 2x2 & medium 4x2 widgets/GIFs)
+                ForEach(pagePlacements) { placement in
+                    let rect = gridCellRect(col: placement.col, row: placement.row, colSpan: placement.colSpan, rowSpan: placement.rowSpan, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
+                    let isDragged = (draggingItemId == placement.id)
+                    let posX = isDragged ? (dragFingerPos.x + dragAnchorOffset.width) : rect.midX
+                    let posY = isDragged ? (dragFingerPos.y + dragAnchorOffset.height) : rect.midY
+                    let hashIdx = abs(placement.id.hashValue)
+
+                    Group {
+                        if let wid = placement.widgetId, let widget = widgetById[wid] {
+                            let angle: Double = isEditing ? (hashIdx.isMultiple(of: 2) ? (jigglePhase ? 0.9 : -0.9) : (jigglePhase ? -0.9 : 0.9)) : 0
+                            homeWidget(widget, placement: placement, jiggleAngle: angle, exactHeight: rect.height)
+                        } else if let fid = placement.folderId, let folder = folderById[fid] {
+                            folderTile(folder, index: hashIdx)
+                        } else if let ak = placement.appKey, let app = appByKey[ak] {
+                            appTile(app, index: hashIdx)
+                        }
+                    }
+                    .frame(width: rect.width, height: rect.height)
+                    .scaleEffect(isDragged ? 1.07 : (stackTargetId == placement.id ? 1.12 : 1.0))
+                    .shadow(color: isDragged ? .black.opacity(0.38) : .clear, radius: isDragged ? 16 : 0, y: isDragged ? 8 : 0)
+                    .position(x: posX, y: posY)
+                    .zIndex(isDragged ? 100 : 1)
+                    .animation(isDragged ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: placement)
+                    .animation(.spring(response: 0.2, dampingFraction: 0.72), value: stackTargetId)
+                    .lcGridDrag(
+                        enabled: isEditing,
+                        gesture: DragGesture(minimumDistance: 6, coordinateSpace: .named(coordSpace))
+                            .onChanged { value in
+                                handleGridDragChanged(
+                                    placement: placement,
+                                    rect: rect,
+                                    value: value,
+                                    pageIndex: pageIndex,
+                                    pageWidth: geo.size.width,
+                                    padX: padX,
+                                    padTop: padTop,
+                                    cellW: cellW,
+                                    cellH: cellH,
+                                    colGap: colGap,
+                                    rowGap: rowGap,
+                                    cols: cols,
+                                    rows: rows
+                                )
+                            }
+                            .onEnded { _ in
+                                handleGridDragEnded(
+                                    placement: placement,
+                                    pageIndex: pageIndex,
+                                    cols: cols,
+                                    rows: rows
+                                )
+                            }
+                    )
+                }
+            }
+            .coordinateSpace(name: coordSpace)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.top, isCompactLandscape ? 6 : 10)
-        .padding(.bottom, isLandscape ? 8 : 158)
         .frame(maxWidth: isLandscape ? 1100 : 900)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 0.5) {
-            if !isEditing {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    isEditing = true
+    }
+
+    private func handleGridDragChanged(
+        placement: LCHomePlacement,
+        rect: CGRect,
+        value: DragGesture.Value,
+        pageIndex: Int,
+        pageWidth: CGFloat,
+        padX: CGFloat,
+        padTop: CGFloat,
+        cellW: CGFloat,
+        cellH: CGFloat,
+        colGap: CGFloat,
+        rowGap: CGFloat,
+        cols: Int,
+        rows: Int
+    ) {
+        if draggingItemId != placement.id {
+            draggingItemId = placement.id
+            dragAnchorOffset = CGSize(
+                width: rect.midX - value.startLocation.x,
+                height: rect.midY - value.startLocation.y
+            )
+            dragTargetCol = placement.col
+            dragTargetRow = placement.row
+            stackTargetId = nil
+            stackHoverSince = nil
+            edgeFlipDir = 0
+            edgeFlipSince = nil
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+
+        dragFingerPos = value.location
+        let itemCenterX = value.location.x + dragAnchorOffset.width
+        let itemCenterY = value.location.y + dragAnchorOffset.height
+
+        // Edge-drag page flip (hold within 26pt of left/right screen edge for 0.45s)
+        let edgeZone: CGFloat = 26
+        if value.location.x > pageWidth - edgeZone {
+            if edgeFlipDir != 1 {
+                edgeFlipDir = 1
+                edgeFlipSince = Date()
+            } else if let since = edgeFlipSince, Date().timeIntervalSince(since) >= 0.45 {
+                let nextPage = pageIndex + 1
+                if nextPage >= gridStore.pageCount {
+                    dragExtraPage = true
                 }
+                edgeFlipSince = Date()
+                let targetCol = 0
+                let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                    gridStore.move(id: placement.id, toPage: nextPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
+                    page = nextPage
+                }
+                draggingItemId = nil
+                edgeFlipDir = 0
+                edgeFlipSince = nil
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                return
+            }
+        } else if value.location.x < edgeZone && pageIndex > 0 {
+            if edgeFlipDir != -1 {
+                edgeFlipDir = -1
+                edgeFlipSince = Date()
+            } else if let since = edgeFlipSince, Date().timeIntervalSince(since) >= 0.45 {
+                let prevPage = pageIndex - 1
+                edgeFlipSince = Date()
+                let targetCol = max(0, cols - placement.colSpan)
+                let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                    gridStore.move(id: placement.id, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
+                    page = prevPage
+                }
+                draggingItemId = nil
+                edgeFlipDir = 0
+                edgeFlipSince = nil
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                return
+            }
+        } else {
+            edgeFlipDir = 0
+            edgeFlipSince = nil
+        }
+
+        // Convert lifted item's top-left corner to nearest 2D grid cell (col, row)
+        let topLeftX = itemCenterX - rect.width / 2
+        let topLeftY = itemCenterY - rect.height / 2
+        let rawCol = Int(round((topLeftX - padX) / (cellW + colGap)))
+        let rawRow = Int(round((topLeftY - padTop) / (cellH + rowGap)))
+        let clampedCol = min(max(0, rawCol), max(0, cols - placement.colSpan))
+        let clampedRow = min(max(0, rawRow), max(0, rows - placement.rowSpan))
+
+        // For 1x1 apps, check if the user is hovering directly over the center of another 1x1 app or folder to stack
+        if placement.isApp {
+            let cellCenterX = padX + CGFloat(clampedCol) * (cellW + colGap) + cellW / 2
+            let cellCenterY = padTop + CGFloat(clampedRow) * (cellH + rowGap) + cellH / 2
+            let nearCenter = abs(itemCenterX - cellCenterX) < cellW * 0.30 && abs(itemCenterY - cellCenterY) < cellH * 0.30
+
+            if nearCenter,
+               let target = gridStore.itemAt(page: pageIndex, col: clampedCol, row: clampedRow, excluding: placement.id),
+               (target.isApp || target.isFolder) {
+                if stackTargetId != target.id {
+                    stackTargetId = target.id
+                    stackHoverSince = Date()
+                    UISelectionFeedbackGenerator().selectionChanged()
+                }
+                dragTargetCol = clampedCol
+                dragTargetRow = clampedRow
+                return
             }
         }
-        .onTapGesture {
-            if isEditing {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    isEditing = false
-                }
+
+        if stackTargetId != nil {
+            stackTargetId = nil
+            stackHoverSince = nil
+        }
+
+        // Live 2D reflow: move item to (clampedCol, clampedRow) and smoothly glide displaced items out of the way
+        if clampedCol != placement.col || clampedRow != placement.row {
+            dragTargetCol = clampedCol
+            dragTargetRow = clampedRow
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                gridStore.move(
+                    id: placement.id,
+                    toPage: pageIndex,
+                    col: clampedCol,
+                    row: clampedRow,
+                    cols: cols,
+                    rows: rows,
+                    persist: false
+                )
             }
+            UISelectionFeedbackGenerator().selectionChanged()
         }
     }
 
-    /// Empty 2-unit row in the unified Home layout (drop target for free placement).
+    private func handleGridDragEnded(
+        placement: LCHomePlacement,
+        pageIndex: Int,
+        cols: Int,
+        rows: Int
+    ) {
+        let hoveredStackId = stackTargetId
+        let held = stackHoverSince.map { Date().timeIntervalSince($0) } ?? 0
+
+        draggingItemId = nil
+        stackTargetId = nil
+        stackHoverSince = nil
+        edgeFlipDir = 0
+        edgeFlipSince = nil
+        dragExtraPage = false
+
+        // Stack into folder if a 1x1 app was held over another 1x1 app or dropped onto a folder
+        if let draggedAppKey = placement.appKey,
+           let targetId = hoveredStackId {
+            if targetId.hasPrefix("folder:") {
+                let fid = String(targetId.dropFirst(7))
+                if let folder = folderStore.folder(id: fid),
+                   let first = folderStore.resolvedApps(in: folder, from: apps).first {
+                    stackDraggedApp(draggedAppKey, ontoKey: appKey(first))
+                    syncGrid()
+                    return
+                }
+            } else if targetId.hasPrefix("app:"), held >= 0.35 {
+                let targetAppKey = String(targetId.dropFirst(4))
+                if targetAppKey != draggedAppKey {
+                    stackDraggedApp(draggedAppKey, ontoKey: targetAppKey)
+                    syncGrid()
+                    return
+                }
+            }
+        }
+
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            gridStore.move(
+                id: placement.id,
+                toPage: pageIndex,
+                col: dragTargetCol,
+                row: dragTargetRow,
+                cols: cols,
+                rows: rows,
+                persist: true
+            )
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     @ViewBuilder
-    private func emptyWidgetRow(rowIndex: Int, pageIndex: Int) -> some View {
-        let isHover = widgetHoverRow == rowIndex
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(isHover ? Color.white.opacity(0.16) : Color.clear)
-            .overlay {
-                if isEditing {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(Color.white.opacity(isHover ? 0.7 : 0.28), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: isCompactLandscape ? 124 : 170)
-            .lcHomeCellFrame(page: pageIndex, index: rowIndex)
-            .onDrop(of: [.text], delegate: LCWidgetGridDropDelegate(
-                targetWidgetId: nil,
-                targetUnifiedIndex: rowIndex,
-                isEmptyTarget: true,
-                hoverRow: $widgetHoverRow,
-                draggingId: $draggingWidgetId,
-                draggingAppId: $draggingAppId,
-                onMoveWidget: { draggedId, target in
-                    moveUnifiedWidget(widgetId: draggedId, toIndex: target)
-                },
-                onMoveApp: { draggedKey, target in
-                    moveUnifiedApp(draggedAppKey: draggedKey, toIndex: target)
-                }
-            ))
-    }
-
-    private func widgetRowView(_ widgets: [(widget: LCWidgetItem, index: Int)], pageIndex: Int) -> some View {
-        let capHeight: CGFloat? = isCompactLandscape ? 124 : nil
-        return VStack(spacing: 0) {
-            if let first = widgets.first, first.widget.size == .medium {
-                let angle: Double = isEditing ? (first.index.isMultiple(of: 2) ? (jigglePhase ? 0.9 : -0.9) : (jigglePhase ? -0.9 : 0.9)) : 0
-                homeWidget(first.widget, jiggleAngle: angle, maxHeightOverride: capHeight, unifiedIndex: first.index, pageIndex: pageIndex)
-            } else {
-                HStack(spacing: 14) {
-                    ForEach(Array(widgets.enumerated()), id: \.element.widget.id) { _, pair in
-                        let angle: Double = isEditing ? (pair.index.isMultiple(of: 2) ? (jigglePhase ? 1.1 : -1.1) : (jigglePhase ? -1.1 : 1.1)) : 0
-                        homeWidget(pair.widget, jiggleAngle: angle, maxHeightOverride: capHeight, unifiedIndex: pair.index, pageIndex: pageIndex)
-                    }
-                    if widgets.count == 1 {
-                        Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: 1)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func homeWidget(_ w: LCWidgetItem, jiggleAngle angle: Double, maxHeightOverride capHeight: CGFloat?, unifiedIndex: Int, pageIndex: Int) -> some View {
-        let widgetView = LCHomeWidgetView(
+    private func homeWidget(_ w: LCWidgetItem, placement: LCHomePlacement, jiggleAngle angle: Double, exactHeight: CGFloat) -> some View {
+        LCHomeWidgetView(
             item: w,
             isEditing: isEditing,
             jiggleAngle: angle,
-            maxHeightOverride: capHeight,
-            onMoveUp: {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    widgetStore.moveWidget(id: w.id, offset: -1)
-                    moveUnifiedWidgetByEntryOffset(w.id, -1)
-                }
-            },
-            onMoveDown: {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    widgetStore.moveWidget(id: w.id, offset: 1)
-                    moveUnifiedWidgetByEntryOffset(w.id, 1)
-                }
-            },
+            exactHeight: exactHeight,
             onRemove: {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                     widgetStore.removeWidget(id: w.id)
                 }
             }
         )
-        .lcHomeCellFrame(page: pageIndex, index: unifiedIndex)
         .contextMenu {
             if w.kind == .media {
                 Button {
@@ -1561,41 +1036,42 @@ struct LCSpringBoardView: View {
                 }
             }
             Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    widgetStore.moveWidget(id: w.id, offset: -1)
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    gridStore.move(
+                        id: placement.id,
+                        toPage: placement.page,
+                        col: placement.col,
+                        row: max(0, placement.row - 1),
+                        cols: columnCount,
+                        rows: gridRowCount,
+                        persist: true
+                    )
                 }
             } label: {
                 Label(lcUI("move_up"), systemImage: "arrow.up")
             }
             Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    widgetStore.moveWidget(id: w.id, offset: 1)
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    gridStore.move(
+                        id: placement.id,
+                        toPage: placement.page,
+                        col: placement.col,
+                        row: min(max(0, gridRowCount - placement.rowSpan), placement.row + 1),
+                        cols: columnCount,
+                        rows: gridRowCount,
+                        persist: true
+                    )
                 }
             } label: {
                 Label(lcUI("move_down"), systemImage: "arrow.down")
             }
-            Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    widgetStore.moveWidgetToTop(id: w.id)
-                    moveUnifiedWidgetToFirstEntry(w.id)
+            Button(role: .destructive) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                    widgetStore.removeWidget(id: w.id)
                 }
             } label: {
-                Label(lcUI("move_widget"), systemImage: "square.grid.2x2")
+                Label("lc.common.delete".loc, systemImage: "trash")
             }
-        }
-
-        if isEditing {
-            // Same finger-tracked manual drag as apps/folders: touch and
-            // slide to pick the widget up, drop it on any cell (app,
-            // empty, gap row or another widget). Long-press still shows
-            // the widget context menu (Pick Media / move actions).
-            widgetView
-                .opacity(homeDraggingKey == "w:" + w.id ? 0.25 : 1.0)
-                .scaleEffect(homeDragHoverIndex == unifiedIndex && homeDraggingKey != "w:" + w.id ? 1.04 : 1.0)
-                .animation(.spring(response: 0.2, dampingFraction: 0.7), value: homeDragHoverIndex)
-                .lcHomeDrag(enabled: true, gesture: homeDragGesture(key: "w:" + w.id))
-        } else {
-            widgetView
         }
     }
 
@@ -1899,89 +1375,6 @@ struct LCSpringBoardView: View {
 
     // MARK: - App & System Tiles (Zero Clipping on Edit & Context Menu)
 
-    /// Invisible (faintly dashed in edit mode) empty grid cell that accepts
-    /// app drops, enabling free placement anywhere in the page.
-    @ViewBuilder
-    private func emptyDropCell(gridIndex: Int, pageIndex: Int) -> some View {
-        let isHover = draggingStackHoverId == "empty-\(gridIndex)"
-        ZStack {
-            RoundedRectangle(cornerRadius: iconDimension * 0.225, style: .continuous)
-                .fill(isHover ? Color.white.opacity(0.22) : Color.clear)
-                .frame(width: iconDimension, height: iconDimension)
-                .overlay {
-                    if isEditing {
-                        RoundedRectangle(cornerRadius: iconDimension * 0.225, style: .continuous)
-                            .strokeBorder(Color.white.opacity(isHover ? 0.75 : 0.28), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                    }
-                }
-            Color.clear
-                .frame(width: iconDimension + 16, height: iconDimension + 24)
-        }
-        .contentShape(Rectangle())
-        .lcHomeCellFrame(page: pageIndex, index: gridIndex)
-        .onDrop(of: [.text], delegate: LCAppGridDropDelegate(
-            targetSlotKey: nil,
-            targetAppKey: nil,
-            targetGridIndex: gridIndex,
-            hoverId: "empty-\(gridIndex)",
-            draggingId: $draggingAppId,
-            draggingWidgetId: $draggingWidgetId,
-            stackHoverId: $draggingStackHoverId,
-            tracker: stackTracker,
-            allowGrouping: false,
-            stackDelay: 0,
-            onMove: { draggedKey, targetIndex in
-                moveUnifiedApp(draggedAppKey: draggedKey, toIndex: targetIndex)
-            },
-            onMoveWidget: { draggedWidgetId, targetIndex in
-                moveUnifiedWidget(widgetId: draggedWidgetId, toIndex: targetIndex)
-            },
-            onGroup: { _, _ in }
-        ))
-    }
-
-    @ViewBuilder
-    private func homeSlotView(_ slot: HomeSlot, index: Int, gridIndex: Int, pageIndex: Int) -> some View {
-        switch slot {
-        case .app(let app):
-            let key = appKey(app)
-            appTile(app, index: index)
-                .scaleEffect(draggingStackHoverId == key ? 1.12 : 1.0)
-                .animation(.spring(response: 0.2, dampingFraction: 0.7), value: draggingStackHoverId)
-                .opacity(homeDraggingKey == key ? 0.25 : 1.0)
-                .lcHomeCellFrame(page: pageIndex, index: gridIndex)
-                .lcHomeDrag(enabled: isEditing, gesture: homeDragGesture(key: key))
-                .onDrop(of: [.text], delegate: LCAppGridDropDelegate(
-                    targetSlotKey: homeSlotKey(forAppKey: key),
-                    targetAppKey: key,
-                    targetGridIndex: gridIndex,
-                    hoverId: key,
-                    draggingId: $draggingAppId,
-                    draggingWidgetId: $draggingWidgetId,
-                    stackHoverId: $draggingStackHoverId,
-                    tracker: stackTracker,
-                    allowGrouping: isEditing,
-                    stackDelay: 0.45,
-                    onMove: { draggedKey, targetIndex in
-                        moveUnifiedApp(draggedAppKey: draggedKey, toIndex: targetIndex)
-                    },
-                    onMoveWidget: { draggedWidgetId, targetIndex in
-                        moveUnifiedWidget(widgetId: draggedWidgetId, toIndex: targetIndex)
-                    },
-                    onGroup: { draggedKey, targetKey in
-                        stackDraggedApp(draggedKey, ontoKey: targetKey)
-                    }
-                ))
-        case .folder(let folder):
-            folderTile(folder, index: index, gridIndex: gridIndex)
-                .opacity(homeDraggingKey == folderSlotKey(folder.id) ? 0.25 : 1.0)
-                .lcHomeCellFrame(page: pageIndex, index: gridIndex)
-                .lcHomeDrag(enabled: isEditing, gesture: homeDragGesture(key: folderSlotKey(folder.id)))
-        case .empty:
-            emptyDropCell(gridIndex: gridIndex, pageIndex: pageIndex)
-        }
-    }
-
     /// Stacks a dragged app onto a target app (creating a folder, or adding
     /// to the target's existing folder) and gives tactile/visual feedback.
     private func stackDraggedApp(_ draggedKey: String, ontoKey targetKey: String) {
@@ -2005,7 +1398,7 @@ struct LCSpringBoardView: View {
     /// Home folder tile: 2×2 mini icons in one Home Screen slot, created by
     /// stacking apps (drag one app and hold it over another, or over this folder).
     /// Tap opens the folder overlay; rename/delete live in its header / context menu.
-    private func folderTile(_ folder: LCFolderItem, index: Int, gridIndex: Int) -> some View {
+    private func folderTile(_ folder: LCFolderItem, index: Int) -> some View {
         let jiggleAngle: Double = isEditing ? (index.isMultiple(of: 2) ? (jigglePhase ? 1.4 : -1.3) : (jigglePhase ? -1.4 : 1.3)) : 0
         let radius = iconDimension * 0.225
         let members = folderStore.resolvedApps(in: folder, from: apps)
@@ -2063,8 +1456,6 @@ struct LCSpringBoardView: View {
         }
         .frame(width: iconDimension + 16)
         .rotationEffect(.degrees(jiggleAngle))
-        .scaleEffect(draggingStackHoverId == "folder-\(folder.id)" ? 1.08 : 1.0)
-        .animation(.spring(response: 0.2, dampingFraction: 0.7), value: draggingStackHoverId)
         .contentShape(Rectangle())
         .contextMenu {
             Button {
@@ -2081,33 +1472,14 @@ struct LCSpringBoardView: View {
             }
         }
         .onTapGesture {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
-                expandedFolderId = folder.id
-                expandedLibraryTitle = folder.name
-                expandedLibraryApps = members
+            if !isEditing {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
+                    expandedFolderId = folder.id
+                    expandedLibraryTitle = folder.name
+                    expandedLibraryApps = members
+                }
             }
         }
-        .onDrop(of: [.text], delegate: LCAppGridDropDelegate(
-            targetSlotKey: folderSlotKey(folder.id),
-            targetAppKey: members.first.map(lcHomeAppKey) ?? "",
-            targetGridIndex: gridIndex,
-            hoverId: "folder-\(folder.id)",
-            draggingId: $draggingAppId,
-            draggingWidgetId: $draggingWidgetId,
-            stackHoverId: $draggingStackHoverId,
-            tracker: stackTracker,
-            allowGrouping: true,
-            stackDelay: 0,
-            onMove: { draggedKey, targetIndex in
-                moveUnifiedApp(draggedAppKey: draggedKey, toIndex: targetIndex)
-            },
-            onMoveWidget: { draggedWidgetId, targetIndex in
-                moveUnifiedWidget(widgetId: draggedWidgetId, toIndex: targetIndex)
-            },
-            onGroup: { draggedKey, targetKey in
-                stackDraggedApp(draggedKey, ontoKey: targetKey)
-            }
-        ))
     }
 
     @ViewBuilder
@@ -3401,285 +2773,13 @@ struct LCWallpaperPickerRows: View {
     }
 }
 
-// MARK: - Drag-to-Stack Drop Delegate (hold an app over another to create a folder)
-
-final class LCAppStackTracker {
-    var enteredAt: Date?
-    var hoveredId: String?
-}
-
-/// Drop behaviour for Home Screen app tiles:
-/// - Quick drag-and-drop (or any drag outside edit mode): reorder, like before.
-/// - In edit mode, holding the dragged app over the target for `stackDelay`
-///   seconds stacks it onto the target — creating a folder, or adding it to
-///   the target's existing folder. Folder tiles use delay 0 (drop = add).
-struct LCAppStackDropDelegate: DropDelegate {
-    let targetId: String
-    let hoverId: String
-    @Binding var draggingId: String?
-    @Binding var stackHoverId: String?
-    let tracker: LCAppStackTracker
-    let allowGrouping: Bool
-    let stackDelay: TimeInterval
-    let allKeys: [String]
-    let onReorder: ([String]) -> Void
-    let onGroup: (String, String) -> Void
-
-    func dropEntered(info: DropInfo) {
-        guard let dragged = draggingId, dragged != targetId else { return }
-        tracker.enteredAt = Date()
-        tracker.hoveredId = hoverId
-        if allowGrouping {
-            stackHoverId = hoverId
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
-    }
-
-    func dropExited(info: DropInfo) {
-        if tracker.hoveredId == hoverId {
-            tracker.enteredAt = nil
-            tracker.hoveredId = nil
-        }
-        if stackHoverId == hoverId {
-            stackHoverId = nil
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        defer {
-            draggingId = nil
-            stackHoverId = nil
-            tracker.enteredAt = nil
-            tracker.hoveredId = nil
-        }
-        guard let dragged = draggingId, dragged != targetId,
-              allKeys.contains(dragged), allKeys.contains(targetId) else {
-            return false
-        }
-        let held = tracker.enteredAt.map { Date().timeIntervalSince($0) } ?? 0
-        if allowGrouping && held >= stackDelay {
-            onGroup(dragged, targetId)
-            return true
-        }
-        // Quick drag-and-drop: reorder (previous behaviour, applied on release).
-        guard let fromIndex = allKeys.firstIndex(of: dragged),
-              let toIndex = allKeys.firstIndex(of: targetId) else {
-            return false
-        }
-        var updated = allKeys
-        let item = updated.remove(at: fromIndex)
-        updated.insert(item, at: toIndex)
-        onReorder(updated)
-        return true
-    }
-}
-
-// MARK: - iPhone-Style Drag-to-Reorder Drop Delegate
-
-struct LCAppReorderDropDelegate: DropDelegate {
-    let targetId: String
-    @Binding var draggingId: String?
-    let allKeys: [String]
-    let onReorder: ([String]) -> Void
-
-    func dropEntered(info: DropInfo) {
-        guard let dragged = draggingId, dragged != targetId else { return }
-        guard let fromIndex = allKeys.firstIndex(of: dragged),
-              let toIndex = allKeys.firstIndex(of: targetId) else {
-            return
-        }
-        var updated = allKeys
-        let item = updated.remove(at: fromIndex)
-        updated.insert(item, at: toIndex)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        onReorder(updated)
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggingId = nil
-        return true
-    }
-}
-
-
-
-// MARK: - Persisted Home Grid Slots Loader
-
-func lcLoadHomeUnifiedSlots() -> [String?]? {
-    guard let data = LCUtils.appGroupUserDefault.data(forKey: "LCiOS18HomeUnifiedSlots_v1") else { return nil }
-    return try? JSONDecoder().decode([String?].self, from: data)
-}
-
-func lcLoadHomeGridSlots() -> [String?]? {
-    guard let data = LCUtils.appGroupUserDefault.data(forKey: "LCiOS18HomeGridSlots_v1") else { return nil }
-    return try? JSONDecoder().decode([String?].self, from: data)
-}
-
-// MARK: - Grid Drop Delegate (move to cell / stack onto app)
-
-/// Drop delegate for Home grid cells (app, folder, empty). A quick drop moves
-/// the dragged app to the target grid index (creating empty cells when the
-/// target is empty or past the end); holding the dragged app over an occupied
-/// cell in edit mode stacks it into that app's folder, like iOS.
-/// Home cell frames in the named space "lcHomeCoords", keyed by
-/// page * 100000 + unified index so trailing empty cells on one page
-/// never collide with real entries of the next page.
-struct LCHomeCellFrameKey: PreferenceKey {
-    static var defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
-        for (key, frame) in nextValue() { value[key] = frame }
-    }
-}
-
 private extension View {
-    func lcHomeCellFrame(page: Int, index: Int) -> some View {
-        background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: LCHomeCellFrameKey.self,
-                    value: [page * 100000 + index: proxy.frame(in: .named("lcHomeCoords"))]
-                )
-            }
-        )
-    }
-
     @ViewBuilder
-    func lcHomeDrag<G: Gesture>(enabled: Bool, gesture: G) -> some View {
+    func lcGridDrag<G: Gesture>(enabled: Bool, gesture: G) -> some View {
         if enabled {
             self.highPriorityGesture(gesture)
         } else {
             self
         }
-    }
-}
-
-struct LCAppGridDropDelegate: DropDelegate {
-    let targetSlotKey: String?
-    let targetAppKey: String?
-    let targetGridIndex: Int
-    let hoverId: String
-    @Binding var draggingId: String?
-    @Binding var draggingWidgetId: String?
-    @Binding var stackHoverId: String?
-    let tracker: LCAppStackTracker
-    let allowGrouping: Bool
-    let stackDelay: TimeInterval
-    let onMove: (String, Int) -> Void
-    let onMoveWidget: ((String, Int) -> Void)?
-    let onGroup: (String, String) -> Void
-
-    func dropEntered(info: DropInfo) {
-        if draggingWidgetId != nil {
-            tracker.enteredAt = Date()
-            tracker.hoveredId = hoverId
-            if allowGrouping || targetSlotKey == nil {
-                stackHoverId = hoverId
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            }
-            return
-        }
-        guard let dragged = draggingId, dragged != targetAppKey else { return }
-        tracker.enteredAt = Date()
-        tracker.hoveredId = hoverId
-        if allowGrouping || targetSlotKey == nil {
-            stackHoverId = hoverId
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
-    }
-
-    func dropExited(info: DropInfo) {
-        if tracker.hoveredId == hoverId {
-            tracker.enteredAt = nil
-            tracker.hoveredId = nil
-        }
-        if stackHoverId == hoverId {
-            stackHoverId = nil
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        defer {
-            draggingId = nil
-            draggingWidgetId = nil
-            stackHoverId = nil
-            tracker.enteredAt = nil
-            tracker.hoveredId = nil
-        }
-        if let draggedWidgetId = draggingWidgetId, let onMoveWidget {
-            onMoveWidget(draggedWidgetId, targetGridIndex)
-            return true
-        }
-        guard let dragged = draggingId, dragged != targetAppKey else { return false }
-        let held = tracker.enteredAt.map { Date().timeIntervalSince($0) } ?? 0
-        if allowGrouping, let targetAppKey, held >= stackDelay {
-            onGroup(dragged, targetAppKey)
-            return true
-        }
-        onMove(dragged, targetGridIndex)
-        return true
-    }
-}
-
-
-func lcLoadWidgetRowSlots() -> [String?]? {
-    guard let data = LCUtils.appGroupUserDefault.data(forKey: "LCiOS18HomeWidgetRowSlots_v1") else { return nil }
-    return try? JSONDecoder().decode([String?].self, from: data)
-}
-
-// MARK: - Widget Grid Drop Delegate (unified: move widget / accept app on gaps)
-
-struct LCWidgetGridDropDelegate: DropDelegate {
-    let targetWidgetId: String?
-    let targetUnifiedIndex: Int
-    let isEmptyTarget: Bool
-    @Binding var hoverRow: Int?
-    @Binding var draggingId: String?
-    @Binding var draggingAppId: String?
-    let onMoveWidget: (String, Int) -> Void
-    let onMoveApp: ((String, Int) -> Void)?
-
-    func dropEntered(info: DropInfo) {
-        guard isEmptyTarget, draggingId != nil || draggingAppId != nil else { return }
-        hoverRow = targetUnifiedIndex
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    func dropExited(info: DropInfo) {
-        if isEmptyTarget && hoverRow == targetUnifiedIndex {
-            hoverRow = nil
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        defer {
-            draggingId = nil
-            draggingAppId = nil
-            if isEmptyTarget {
-                hoverRow = nil
-            }
-        }
-        if let draggedApp = draggingAppId, let onMoveApp {
-            onMoveApp(draggedApp, targetUnifiedIndex)
-            return true
-        }
-        guard let dragged = draggingId, dragged != targetWidgetId else { return false }
-        onMoveWidget(dragged, targetUnifiedIndex)
-        return true
     }
 }
