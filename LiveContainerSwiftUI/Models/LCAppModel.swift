@@ -352,7 +352,14 @@ class LCAppModel: ObservableObject, Hashable {
         jitNeeded = false
 #endif
         if jitNeeded {
-            if multitask, #available(iOS 17.4, *) {
+            let jitEnabler = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) ?? .SideJITServer
+            let scriptData = (jitLaunchScriptJs?.isEmpty == false) ? jitLaunchScriptJs : nil
+
+            // On iOS 26+ (TXM), Built-in JIT requires a separate LiveProcess so AltContainer can stay
+            // attached as the debugger running the Universal TXM JIT script (JIT26PrepareRegion).
+            let effectiveMultitask = multitask || (jitEnabler == .BuiltIn && LCTXMJITScriptRunner.isTXMOS)
+
+            if effectiveMultitask, #available(iOS 17.4, *) {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
                         if let error {
@@ -363,23 +370,65 @@ class LCAppModel: ObservableObject, Hashable {
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
                             return
                         }
-                        Task {
-                            if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
-                                await self.delegate?.jitLaunch(withPID: pidNumber.intValue, withScript: scriptData, appName: self.appInfo.displayName())
+                        if jitEnabler == .BuiltIn {
+                            // Fire-and-forget the TXM debugger session so it stays attached serving
+                            // brk #0xf00d / JIT26PrepareRegion while the guest LiveProcess runs.
+                            let targetPID = Int32(pidNumber.intValue)
+                            Task.detached(priority: .userInitiated) {
+                                do {
+                                    try await LCBuiltInJITEngine.shared.enableJIT(forPID: targetPID, scriptBase64: scriptData) { msg in
+                                        NSLog("[AltContainerJIT] %@", msg)
+                                    }
+                                } catch {
+                                    await MainActor.run {
+                                        lcShowError("Built-in JIT: \(error.localizedDescription)")
+                                    }
+                                }
+                            }
+                            continuation.resume()
+                        } else if let delegate = self.delegate {
+                            Task {
+                                await delegate.jitLaunch(withPID: pidNumber.intValue, withScript: scriptData, appName: self.appInfo.displayName())
+                                continuation.resume()
+                            }
+                        } else {
+                            // SpringBoard / non-LCAppListView fallback for external JIT enablers (StikDebug / StosDebug)
+                            let encoded = scriptData?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+                            let bundleId = Bundle.main.bundleIdentifier ?? ""
+                            let urlStr: String
+                            if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
+                                let suffix = encoded.map { "&script=\($0)" } ?? ""
+                                urlStr = "stosdebug://enableJIT?bundleId=\(bundleId)&appName=\(self.appInfo.displayName() ?? "")&pid=\(pidNumber.intValue)&forcePID=true\(suffix)"
                             } else {
-                                await self.delegate?.jitLaunch(withPID: pidNumber.intValue, withScript: nil, appName: self.appInfo.displayName())
+                                let suffix = encoded.map { "&script-data=\($0)" } ?? ""
+                                urlStr = "stikjit://enable-jit?bundle-id=\(bundleId)&pid=\(pidNumber.intValue)\(suffix)"
+                            }
+                            if let url = URL(string: urlStr) {
+                                DispatchQueue.main.async {
+                                    UIApplication.shared.open(url)
+                                }
                             }
                             continuation.resume()
                         }
                     }
                 }
-            } else {
-                // Non-multitask JIT flow remains unchanged
-                if let scriptData = jitLaunchScriptJs, !scriptData.isEmpty {
-                    await delegate?.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)
-                } else {
-                    await delegate?.jitLaunch(appName: self.appInfo.displayName(), classicMode: classicMode)
+            } else if jitEnabler == .BuiltIn {
+                let ok = await LCUtils.askForJIT(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode) { msg in
+                    NSLog("[AltContainerJIT] %@", msg)
                 }
+                if !ok {
+                    await MainActor.run {
+                        lcShowError("Built-in JIT failed. Make sure Pairing File is set and Loopback VPN (LocalDevVPN) is connected.")
+                    }
+                }
+            } else if let delegate = self.delegate {
+                if let scriptData {
+                    await delegate.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)
+                } else {
+                    await delegate.jitLaunch(appName: self.appInfo.displayName(), classicMode: classicMode)
+                }
+            } else {
+                _ = await LCUtils.askForJIT(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode, onServerMessage: nil)
             }
         } else if multitask, #available(iOS 16.0, *) {
             try await LCUtils.launchMultitaskGuestApp(appInfo.displayName())

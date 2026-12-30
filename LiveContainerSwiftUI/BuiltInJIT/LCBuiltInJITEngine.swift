@@ -317,8 +317,24 @@ final class LCBuiltInJITEngine {
     }
 
     /// Enables JIT on an external process (e.g., Multitask LiveProcess PID).
-    func enableJIT(forPID pid: Int32, log: @escaping (String) -> Void) async throws {
+    /// On iOS 26+ (TXM) or when a custom JIT script is provided, stays attached
+    /// running the Universal TXM JIT script with a heartbeat keepalive so apps
+    /// like Husk/Dolphin/MeloNX/UTM can allocate executable TXM memory regions.
+    func enableJIT(forPID pid: Int32, scriptBase64: String? = nil, log: @escaping (String) -> Void) async throws {
         _ = try await ensureDDIMounted(log: log)
+
+        let resolvedScript: String? = {
+            if let b64 = scriptBase64, !b64.isEmpty,
+               let data = Data(base64Encoded: b64),
+               let decoded = String(data: data, encoding: .utf8),
+               !decoded.isEmpty {
+                return decoded
+            }
+            if LCTXMJITScriptRunner.isTXMOS {
+                return LCTXMJITScriptRunner.universalTXMScript
+            }
+            return nil
+        }()
 
         try await Task.detached(priority: .userInitiated) {
             log("Connecting debug proxy for PID \(pid)...")
@@ -341,6 +357,49 @@ final class LCBuiltInJITEngine {
             debug_proxy_send_ack(debugProxy)
             _ = try? self.sendCommand("QStartNoAckMode", debugProxy: debugProxy)
             debug_proxy_set_ack_mode(debugProxy, 0)
+
+            if let script = resolvedScript {
+                log("Starting TXM Universal JIT debugger loop for PID \(pid)...")
+                let heartbeat = LCDebugHeartbeatKeepAlive { [self] in
+                    var hbTunnel = try self.openTunnelWithRetry(hostname: "AltContainerHB") { _ in }
+                    guard let hbAdapter = hbTunnel.adapter, let hbHandshake = hbTunnel.handshake else {
+                        hbTunnel.free()
+                        throw self.makeError("Heartbeat tunnel unavailable")
+                    }
+                    var hbClient: OpaquePointer?
+                    if let err = heartbeat_connect_rsd(hbAdapter, hbHandshake, &hbClient) {
+                        hbTunnel.free()
+                        throw self.consumeError(err, fallback: "Failed to connect heartbeat")
+                    }
+                    guard let hbClient else {
+                        hbTunnel.free()
+                        throw self.makeError("Heartbeat client unavailable")
+                    }
+                    return (hbClient, {
+                        var t = hbTunnel
+                        t.free()
+                    })
+                }
+                try? heartbeat.start()
+                defer { heartbeat.stop() }
+
+                let didDetach = LCTXMJITScriptRunner.run(
+                    script: script,
+                    pid: pid,
+                    debugProxy: debugProxy,
+                    log: log
+                )
+                if !didDetach {
+                    var breakByte: UInt8 = 0x03
+                    if let err = debug_proxy_send_raw(debugProxy, &breakByte, 1) {
+                        idevice_error_free(err)
+                    }
+                    usleep(500)
+                    _ = try? self.sendCommand("D", debugProxy: debugProxy)
+                }
+                log("TXM JIT session ended for PID \(pid).")
+                return
+            }
 
             let attachCmd = "vAttach;\(String(UInt32(pid), radix: 16))"
             let attachResp = try self.sendCommand(attachCmd, debugProxy: debugProxy)

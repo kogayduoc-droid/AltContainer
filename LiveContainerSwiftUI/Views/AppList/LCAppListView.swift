@@ -1094,7 +1094,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 if jitEnabler == .BuiltIn {
                     Task {
                         do {
-                            try await LCBuiltInJITEngine.shared.enableJIT(forPID: Int32(pid)) { _ in }
+                            try await LCBuiltInJITEngine.shared.enableJIT(forPID: Int32(pid), scriptBase64: script) { _ in }
                         } catch {
                             await MainActor.run {
                                 self.errorInfo = "Built-in JIT: \(error.localizedDescription)"
