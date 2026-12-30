@@ -219,6 +219,21 @@ extension LCUtils {
               let jitEnabler = JITEnablerType(rawValue: groupUserDefaults.integer(forKey: "LCJITEnablerType")) else {
             return false
         }
+
+        if jitEnabler == .BuiltIn {
+            do {
+                let ok = try await LCBuiltInJITEngine.shared.enableJITForSelf { msg in
+                    onServerMessage?(msg)
+                }
+                if ok {
+                    LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
+                    return true
+                }
+            } catch {
+                onServerMessage?("Built-in JIT error: \(error.localizedDescription)")
+            }
+            return false
+        }
         
         if(jitEnabler == .SideJITServer){
             guard

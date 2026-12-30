@@ -18,9 +18,11 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
     case SideStore = 4
     case StosDebug = 5
     case StosDebugLC = 6
+    case BuiltIn = 7
     
     var displayName: String {
         switch self {
+        case .BuiltIn: "Built-in JIT (AltContainer)"
         case .StikJIT: "StikDebug"
         case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"
         case .StosDebug: "StosDebug"
@@ -183,6 +185,12 @@ struct LCSettingsView: View {
                         }
                     } label: {
                         Text("lc.settings.jitEnabler".loc)
+                    }
+
+                    NavigationLink {
+                        LCBuiltInJITSettingsView()
+                    } label: {
+                        Text("Built-in JIT & Pairing (iOS 27+)")
                     }
 
                 } header: {

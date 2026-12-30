@@ -35,6 +35,13 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: recursive
+      - name: Download libidevice_ffi.a
+        run: |
+          mkdir -p ThirdParty/idevice
+          curl -fSL --retry 3 \
+            "https://github.com/StikDebug/StikDebug/raw/a70698fb4d720c8dfcbe98b444e28ebfb8fe2b36/StikDebug/idevice/libidevice_ffi.a" \
+            -o ThirdParty/idevice/libidevice_ffi.a
+          ls -lh ThirdParty/idevice/libidevice_ffi.a
       - name: Set Scheme
         id: scheme
         run: |

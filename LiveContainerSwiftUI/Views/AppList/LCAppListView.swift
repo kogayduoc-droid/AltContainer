@@ -1061,10 +1061,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         let enableJITTask = Task {
             
-            let _ = await LCUtils.askForJIT(withScript: script, appName: appName, classicMode: classicMode) { newMsg in
+            let enabled = await LCUtils.askForJIT(withScript: script, appName: appName, classicMode: classicMode) { newMsg in
                 Task { await MainActor.run {
                     self.jitLog += "\(newMsg)\n"
                 }}
+            }
+            if enabled {
+                await MainActor.run {
+                    self.jitAlert.close(result: false)
+                }
+                return
             }
             guard let _ = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) else {
                 return
@@ -1085,6 +1091,19 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 
             
             if let jitEnabler = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) {
+                if jitEnabler == .BuiltIn {
+                    Task {
+                        do {
+                            try await LCBuiltInJITEngine.shared.enableJIT(forPID: Int32(pid)) { _ in }
+                        } catch {
+                            await MainActor.run {
+                                self.errorInfo = "Built-in JIT: \(error.localizedDescription)"
+                                self.errorShow = true
+                            }
+                        }
+                    }
+                    return
+                }
                 if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
                     let encoded = encodedData.map { "&script=\($0)" } ?? ""
                     if jitEnabler == .StosDebugLC {

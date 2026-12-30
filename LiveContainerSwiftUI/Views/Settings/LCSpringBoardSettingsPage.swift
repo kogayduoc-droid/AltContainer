@@ -21,6 +21,7 @@ struct LCSpringBoardSettingsPage: View {
         case storage
         case dataManagement
         case screenTime
+        case builtInJIT
 
         var id: String {
             switch self {
@@ -30,6 +31,7 @@ struct LCSpringBoardSettingsPage: View {
             case .storage: return "storage"
             case .dataManagement: return "dataManagement"
             case .screenTime: return "screenTime"
+            case .builtInJIT: return "builtInJIT"
             }
         }
     }
@@ -563,6 +565,15 @@ struct LCSpringBoardSettingsPage: View {
                 .padding(.vertical, 12)
             }
 
+            cardDivider
+            navRow(
+                title: "Built-in JIT & Pairing (iOS 27+)",
+                icon: "bolt.fill",
+                colors: [.orange, .yellow]
+            ) {
+                activeSubpage = .builtInJIT
+            }
+
             if !sharedModel.arm32EmuApps.isEmpty {
                 cardDivider
                 HStack(spacing: 12) {
@@ -794,6 +805,8 @@ struct LCSpringBoardSettingsPage: View {
                     LCDataManagementView()
                 case .screenTime:
                     LCScreenTimeView()
+                case .builtInJIT:
+                    LCBuiltInJITSettingsView()
                 }
             }
             .toolbar {
