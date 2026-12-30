@@ -189,6 +189,12 @@ struct LCSpringBoardView: View {
     @ObservedObject private var customIconManager = LCCustomAppIconManager.shared
     @ObservedObject private var appCustomizer = LCAppCustomizationManager.shared
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
+    @AppStorage("LCiOS18FontStyle", store: LCUtils.appGroupUserDefault) private var fontStyle: String = "default"
+    @AppStorage("LCiOS18FontScale", store: LCUtils.appGroupUserDefault) private var fontScale: Double = 1.0
+
+    private func appFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        lcAppFont(size: size, weight: weight, styleRaw: fontStyle, scale: fontScale)
+    }
 
     @State private var showingAppRename = false
     @State private var appRenameDraft = ""
@@ -365,6 +371,13 @@ struct LCSpringBoardView: View {
     var body: some View {
         ZStack {
             wallpaperLayer
+
+            // Smooth fade-to-black backdrop when swiping left into Settings (page == -1)
+            Color.black
+                .opacity(page == -1 ? 0.90 : 0.0)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.36), value: page)
 
             VStack(spacing: 0) {
                 topBar
@@ -678,39 +691,28 @@ struct LCSpringBoardView: View {
         if showEditControls || installProgressVisible {
             HStack(spacing: 8) {
                 if showEditControls {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        activeSheet = .widgetGallery
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 13, weight: .bold))
-                            Text(lcUI("add_widget"))
-                                .font(.system(size: 13, weight: .semibold))
+                    Menu {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            activeSheet = .widgetGallery
+                        } label: {
+                            Label(lcUI("add_widget"), systemImage: "plus.square.on.square")
                         }
-                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                        .padding(.horizontal, 13)
-                        .frame(height: 32)
-                        .lcLiquidGlassCapsule(variant: .clear, interactive: true)
-                    }
-                    .buttonStyle(.plain)
 
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        activeSheet = .customize
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "paintbrush.pointed.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(lcUI("customize"))
-                                .font(.system(size: 13, weight: .semibold))
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            activeSheet = .customize
+                        } label: {
+                            Label(lcUI("customize_interface"), systemImage: "paintbrush.pointed.fill")
                         }
-                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                        .padding(.horizontal, 13)
-                        .frame(height: 32)
-                        .lcLiquidGlassCapsule(variant: .clear, interactive: true, accentGlow: true)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+                            .frame(width: 34, height: 34)
+                            .lcLiquidGlassCapsule(variant: .clear, interactive: true)
                     }
-                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(lcUI("customize")))
 
                     Spacer()
 
@@ -720,10 +722,10 @@ struct LCSpringBoardView: View {
                         }
                     } label: {
                         Text(lcUI("done"))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(appFont(13, weight: .semibold))
                             .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                             .padding(.horizontal, 16)
-                            .frame(height: 32)
+                            .frame(height: 34)
                             .lcLiquidGlassCapsule(variant: .clear, interactive: true)
                     }
                     .buttonStyle(.plain)
@@ -732,7 +734,7 @@ struct LCSpringBoardView: View {
                         ProgressView()
                             .scaleEffect(0.85)
                         Text("\(lcUI("installing_ipa")) \(Int(installProgressPercentage * 100))%")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(appFont(13, weight: .semibold))
                             .foregroundColor(.primary)
                     }
                     .padding(.horizontal, 16)
@@ -1184,7 +1186,7 @@ struct LCSpringBoardView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: isLandscape ? 13.5 : 15, weight: .semibold))
                         Text(lcUI("app_library_search"))
-                            .font(.system(size: isLandscape ? 14 : 16, weight: .medium))
+                            .font(appFont(isLandscape ? 14 : 16, weight: .medium))
                     }
                     .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.75) : .white.opacity(0.82))
                     .frame(maxWidth: isLandscape ? 420 : .infinity)
@@ -1540,7 +1542,7 @@ struct LCSpringBoardView: View {
 
                 if !largeIcons {
                     Text(folder.name)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(appFont(12, weight: .medium))
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .lineLimit(1)
                         .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 3, y: 1)
@@ -1615,7 +1617,7 @@ struct LCSpringBoardView: View {
 
                 if !largeIcons {
                     Text(appCustomizer.displayName(for: model))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(appFont(12, weight: .medium))
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .lineLimit(1)
                         .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 3, y: 1)
@@ -1929,7 +1931,7 @@ struct LCSpringBoardView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 11.5, weight: .semibold))
                             Text(lcUI("search"))
-                                .font(.system(size: 12, weight: .medium))
+                                .font(appFont(12, weight: .medium))
                         }
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .padding(.horizontal, 14)

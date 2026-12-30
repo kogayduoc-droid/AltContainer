@@ -74,8 +74,14 @@ struct LCSpringBoardSettingsPage: View {
     @AppStorage("LCWaitForDebugger") private var waitForDebugger = false
     @AppStorage("LCSharePrivateDataWithLiveProcess") private var sharePrivateDataWithLiveProcess = false
     @AppStorage("BKNoWatchdogs") private var disableLiveProcessWatchdog = false
+    @AppStorage("LCiOS18FontStyle", store: LCUtils.appGroupUserDefault) private var fontStyle: String = "default"
+    @AppStorage("LCiOS18FontScale", store: LCUtils.appGroupUserDefault) private var fontScale: Double = 1.0
 
     private let storeName = LCUtils.getStoreName()
+
+    private func appFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        lcAppFont(size: size, weight: weight, styleRaw: fontStyle, scale: fontScale)
+    }
 
     init(isDark: Bool, accentColor: Color, onReturnHome: @escaping () -> Void) {
         self.isDark = isDark
@@ -95,64 +101,56 @@ struct LCSpringBoardSettingsPage: View {
     }
 
     var body: some View {
-        ZStack {
-            // Subtle frosted veil over wallpaper so every Liquid Glass card stays crisp
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .opacity(0.32)
-                .overlay(Color.black.opacity(isDark ? 0.28 : 0.18))
-                .ignoresSafeArea()
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 16) {
+                headerSection
+                settingsSearchBar
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    headerSection
-                    settingsSearchBar
-
-                    if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        statusOverviewGrid
-                    }
-
-                    if matchesSearch("screen time usage streak playtime thoi gian su dung chuoi") {
-                        screenTimeQuickCard
-                    }
-
-                    if sharedModel.multiLCStatus != 2 && matchesSearch("jitless certificate cert sidestore altstore chung chi ky") {
-                        jitlessCertificateCard
-                    }
-
-                    if matchesSearch("multitask multi lc split grid switcher da nhiem chia o") {
-                        multitaskAndMultiLCCard
-                    }
-
-                    if matchesSearch("jit emulator 32 bit stikdebug sidestore server udid gia lap") {
-                        jitAndEmulatorCard
-                    }
-
-                    if matchesSearch("storage data notifications cache luu tru du lieu thong bao") {
-                        storageAndDataCard
-                    }
-
-                    if matchesSearch("behavior dynamic colors frame icon silent switch sign hiding hanh vi tuy chon") {
-                        behaviorCard
-                    }
-
-                    if matchesSearch("about alt container github livecontainer thong tin phien ban") {
-                        aboutCard
-                    }
-
-                    if sharedModel.developerMode && matchesSearch("developer flex dyld export nuke watchdog debug") {
-                        developerCard
-                    }
-
-                    versionFooter
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    statusOverviewGrid
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 42)
-                .frame(maxWidth: 680)
-                .frame(maxWidth: .infinity)
+
+                if matchesSearch("screen time usage streak playtime thoi gian su dung chuoi") {
+                    screenTimeQuickCard
+                }
+
+                if sharedModel.multiLCStatus != 2 && matchesSearch("jitless certificate cert sidestore altstore chung chi ky") {
+                    jitlessCertificateCard
+                }
+
+                if matchesSearch("multitask multi lc da nhiem") {
+                    multitaskAndMultiLCCard
+                }
+
+                if matchesSearch("jit emulator 32 bit stikdebug sidestore server udid gia lap") {
+                    jitAndEmulatorCard
+                }
+
+                if matchesSearch("storage data notifications cache luu tru du lieu thong bao") {
+                    storageAndDataCard
+                }
+
+                if matchesSearch("behavior dynamic colors frame icon silent switch sign hiding hanh vi tuy chon") {
+                    behaviorCard
+                }
+
+                if matchesSearch("about alt container github livecontainer thong tin phien ban") {
+                    aboutCard
+                }
+
+                if sharedModel.developerMode && matchesSearch("developer flex dyld export nuke watchdog debug") {
+                    developerCard
+                }
+
+                versionFooter
             }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 64)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $activeSubpage) { subpage in
             subpageSheet(for: subpage)
         }
@@ -227,10 +225,10 @@ struct LCSpringBoardSettingsPage: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("lc.tabView.settings".loc)
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .font(appFont(32, weight: .bold))
                     .foregroundColor(primaryText)
                 Text("Alt Container")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(appFont(13, weight: .medium))
                     .foregroundColor(secondaryText)
             }
 
@@ -242,7 +240,7 @@ struct LCSpringBoardSettingsPage: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(lcUI("home_screen"))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(appFont(13, weight: .semibold))
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .bold))
                 }
@@ -252,7 +250,7 @@ struct LCSpringBoardSettingsPage: View {
                 .background(Color.white.opacity(0.14), in: Capsule())
                 .overlay {
                     Capsule()
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
                 }
             }
             .buttonStyle(.plain)
@@ -267,7 +265,7 @@ struct LCSpringBoardSettingsPage: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(.white.opacity(0.68))
             TextField(lcUI("settings_search"), text: $searchQuery)
-                .font(.system(size: 15))
+                .font(appFont(15))
                 .foregroundColor(.white)
                 .textInputAutocapitalization(.never)
                 .disableAutocorrection(true)
@@ -296,10 +294,10 @@ struct LCSpringBoardSettingsPage: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lcUI("screen_time"))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(appFont(15, weight: .semibold))
                         .foregroundColor(primaryText)
                     Text("\(LCAppUsageTracker.formatDuration(weekTotal)) · \(streak) \(lcUI("screen_time_days"))")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(appFont(12, weight: .medium))
                         .foregroundColor(secondaryText)
                 }
                 Spacer()
@@ -308,7 +306,7 @@ struct LCSpringBoardSettingsPage: View {
                         .font(.system(size: 12))
                         .foregroundColor(.orange)
                     Text("\(streak)")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(appFont(13, weight: .bold))
                         .foregroundColor(.white)
                 }
                 .padding(.horizontal, 9)
@@ -344,7 +342,7 @@ struct LCSpringBoardSettingsPage: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("JIT-less")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(appFont(11.5, weight: .semibold))
                             .foregroundColor(certificateDataFound ? Color(red: 48/255, green: 209/255, blue: 88/255) : Color.orange)
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -352,7 +350,7 @@ struct LCSpringBoardSettingsPage: View {
                             .foregroundColor(.white.opacity(0.45))
                     }
                     Text(certificateDataFound ? lcUI("settings_cert_ready") : lcUI("settings_cert_missing"))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(appFont(14, weight: .semibold))
                         .foregroundColor(primaryText)
                         .lineLimit(1)
                 }
@@ -373,17 +371,17 @@ struct LCSpringBoardSettingsPage: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(storeName.isEmpty ? "Standalone" : storeName)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(appFont(11.5, weight: .semibold))
                             .foregroundColor(secondaryText)
                             .lineLimit(1)
                         Spacer()
                         Text("\(sharedModel.apps.count)")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .font(appFont(18, weight: .bold))
                             .foregroundColor(primaryText)
                             .monospacedDigit()
                     }
                     Text(lcUI("status_apps"))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(appFont(14, weight: .semibold))
                         .foregroundColor(primaryText)
                         .lineLimit(1)
                 }
@@ -769,7 +767,7 @@ struct LCSpringBoardSettingsPage: View {
                     }
                 }
             Text(lcUI("settings_swipe_home_hint"))
-                .font(.system(size: 11.5, weight: .medium))
+                .font(appFont(11.5, weight: .medium))
                 .foregroundColor(.white.opacity(0.45))
         }
         .padding(.top, 4)
@@ -803,7 +801,7 @@ struct LCSpringBoardSettingsPage: View {
                     Button(lcUI("done")) {
                         activeSubpage = nil
                     }
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(appFont(16, weight: .semibold))
                 }
             }
         }
@@ -820,7 +818,7 @@ struct LCSpringBoardSettingsPage: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title.uppercased())
                 .tracking(0.5)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(appFont(11.5, weight: .semibold))
                 .foregroundColor(secondaryText)
                 .padding(.horizontal, 14)
 
@@ -831,7 +829,7 @@ struct LCSpringBoardSettingsPage: View {
 
             if let footer, !footer.isEmpty {
                 Text(footer)
-                    .font(.system(size: 11.5))
+                    .font(appFont(11.5))
                     .foregroundColor(.white.opacity(0.56))
                     .padding(.horizontal, 14)
                     .fixedSize(horizontal: false, vertical: true)
@@ -859,7 +857,7 @@ struct LCSpringBoardSettingsPage: View {
         } label: {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(appFont(15, weight: .medium))
                     .foregroundColor(disabled ? secondaryText : primaryText)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
@@ -889,7 +887,7 @@ struct LCSpringBoardSettingsPage: View {
         } label: {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(appFont(15, weight: .medium))
                     .foregroundColor(isDestructive ? Color(red: 1.0, green: 85/255, blue: 75/255) : primaryText)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
@@ -905,7 +903,7 @@ struct LCSpringBoardSettingsPage: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: 14.5, weight: .medium))
+                    .font(appFont(14.5, weight: .medium))
                     .foregroundColor(primaryText)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -924,7 +922,7 @@ struct LCSpringBoardSettingsPage: View {
         HStack(spacing: 12) {
             Toggle(isOn: isOn) {
                 Text(title)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(appFont(15, weight: .medium))
                     .foregroundColor(primaryText)
             }
             .tint(accentColor)

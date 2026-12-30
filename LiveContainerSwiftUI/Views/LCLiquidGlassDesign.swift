@@ -61,31 +61,21 @@ struct LCLiquidGlassSurface: ViewModifier {
         switch variant {
         case .clear:
             content
-                .glassEffect(.clear.interactive(interactive), in: shape)
+                .glassEffect(.regular.interactive(interactive), in: shape)
         case .regular:
             content
                 .glassEffect(.regular.interactive(interactive), in: shape)
         case .tinted:
             content
-                .glassEffect(.regular.tint(accentColor.opacity(0.24)).interactive(interactive), in: shape)
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [accentColor.opacity(0.70), Color.white.opacity(0.36), accentColor.opacity(0.30)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-                }
+                .glassEffect(.regular.tint(accentColor.opacity(0.20)).interactive(interactive), in: shape)
         }
     }
 
     private func fallbackGlass(content: Content, shape: RoundedRectangle) -> some View {
         let tintOpacity: Double = {
             switch variant {
-            case .clear: return 0.10
-            case .regular: return 0.28
+            case .clear: return 0.14
+            case .regular: return 0.30
             case .tinted: return 0.24
             }
         }()
@@ -95,54 +85,24 @@ struct LCLiquidGlassSurface: ViewModifier {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
                     if variant == .tinted {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [accentColor.opacity(0.28), Color(red: 12/255, green: 16/255, blue: 28/255).opacity(tintOpacity)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        shape.fill(accentColor.opacity(0.20))
                     } else {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 14/255, green: 20/255, blue: 34/255).opacity(tintOpacity),
-                                    Color(red: 8/255, green: 12/255, blue: 22/255).opacity(tintOpacity + 0.10)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        shape.fill(Color.black.opacity(tintOpacity))
                     }
-                    shape.fill(
-                        RadialGradient(
-                            colors: [
-                                (accentGlow ? accentColor.opacity(0.14) : Color.white.opacity(0.12)),
-                                Color.clear
-                            ],
-                            center: .topLeading,
-                            startRadius: 2,
-                            endRadius: 180
-                        )
-                    )
                 }
             }
             .clipShape(shape)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [
-                            accentGlow ? accentColor.opacity(0.55) : Color.white.opacity(0.38),
-                            Color.white.opacity(0.08),
-                            accentGlow ? accentColor.opacity(0.28) : Color.white.opacity(0.20)
-                        ],
+                        colors: [Color.white.opacity(0.14), Color.white.opacity(0.04)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: variant == .tinted ? 1.0 : 0.75
+                    lineWidth: 0.5
                 )
             }
-            .shadow(color: .black.opacity(variant == .clear ? 0.24 : 0.34), radius: shadowRadius, y: shadowRadius * 0.45)
+            .shadow(color: .black.opacity(variant == .clear ? 0.20 : 0.28), radius: shadowRadius, y: shadowRadius * 0.4)
     }
 }
 
@@ -165,41 +125,68 @@ struct LCLiquidGlassCapsuleSurface: ViewModifier {
             content
                 .background(Color(red: 18/255, green: 22/255, blue: 32/255).opacity(0.92), in: shape)
                 .overlay {
-                    shape.strokeBorder(accentGlow ? accentColor.opacity(0.5) : Color.white.opacity(0.22), lineWidth: 0.7)
+                    shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
                 }
         } else if #available(iOS 26.0, *) {
             switch variant {
-            case .clear:
-                content.glassEffect(.clear.interactive(interactive), in: shape)
-            case .regular:
+            case .clear, .regular:
                 content.glassEffect(.regular.interactive(interactive), in: shape)
             case .tinted:
-                content.glassEffect(.regular.tint(accentColor.opacity(0.28)).interactive(interactive), in: shape)
+                content.glassEffect(.regular.tint(accentColor.opacity(0.24)).interactive(interactive), in: shape)
             }
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
                 .overlay {
                     if variant == .tinted {
-                        shape.fill(accentColor.opacity(0.22))
+                        shape.fill(accentColor.opacity(0.18))
                     }
                 }
                 .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                accentGlow ? accentColor.opacity(0.55) : Color.white.opacity(0.38),
-                                Color.white.opacity(0.10),
-                                Color.white.opacity(0.22)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.7
-                    )
+                    shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
                 }
         }
     }
+}
+
+// MARK: - User-Configurable Font Style & Scale
+
+enum LCAppFontStyle: String, CaseIterable, Identifiable {
+    case `default`
+    case rounded
+    case serif
+    case monospaced
+
+    var id: String { rawValue }
+
+    var design: Font.Design {
+        switch self {
+        case .default: return .default
+        case .rounded: return .rounded
+        case .serif: return .serif
+        case .monospaced: return .monospaced
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .default: return lcUI("font_default")
+        case .rounded: return lcUI("font_rounded")
+        case .serif: return lcUI("font_serif")
+        case .monospaced: return lcUI("font_mono")
+        }
+    }
+}
+
+func lcAppFont(size: CGFloat, weight: Font.Weight = .regular, styleRaw: String? = nil, scale: Double? = nil) -> Font {
+    let raw = styleRaw ?? LCUtils.appGroupUserDefault.string(forKey: "LCiOS18FontStyle") ?? "default"
+    let savedScale = scale ?? {
+        let v = LCUtils.appGroupUserDefault.double(forKey: "LCiOS18FontScale")
+        return v > 0.5 ? v : 1.0
+    }()
+    let design = (LCAppFontStyle(rawValue: raw) ?? .default).design
+    let clamped = CGFloat(min(max(savedScale, 0.85), 1.20))
+    return .system(size: size * clamped, weight: weight, design: design)
 }
 
 extension View {

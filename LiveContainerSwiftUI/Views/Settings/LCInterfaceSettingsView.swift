@@ -23,7 +23,8 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var ios18LargeIcons: Bool = false
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
     @AppStorage("LCLiquidGlassEnabled", store: LCUtils.appGroupUserDefault) private var liquidGlassEnabled: Bool = true
-    @AppStorage("LCSplitScreenGridLayout_v1", store: LCUtils.appGroupUserDefault) private var splitGridLayoutRaw: String = "twoVertical"
+    @AppStorage("LCiOS18FontStyle", store: LCUtils.appGroupUserDefault) private var fontStyle: String = "default"
+    @AppStorage("LCiOS18FontScale", store: LCUtils.appGroupUserDefault) private var fontScale: Double = 1.0
     @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
 
     @ObservedObject private var sortManager = LCAppSortManager.shared
@@ -145,6 +146,28 @@ struct LCInterfaceSettingsView: View {
                             }
                         }
                     }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(lcUI("font_style"))
+                        Picker(lcUI("font_style"), selection: $fontStyle) {
+                            Text(lcUI("font_default")).tag("default")
+                            Text(lcUI("font_rounded")).tag("rounded")
+                            Text(lcUI("font_serif")).tag("serif")
+                            Text(lcUI("font_mono")).tag("monospaced")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(lcUI("font_scale"))
+                            Spacer()
+                            Text("\(Int(round(fontScale * 100)))%")
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $fontScale, in: 0.85...1.20, step: 0.05)
+                    }
                 }
 
                 Section(lcUI("home_screen")) {
@@ -173,17 +196,6 @@ struct LCInterfaceSettingsView: View {
                     }
                     if #available(iOS 16.1, *) {
                         Toggle(lcUI("open_as_popup"), isOn: $ios18OpenAsPopup)
-                        Picker(lcUI("split_grid"), selection: $splitGridLayoutRaw) {
-                            Text(lcUI("split_2v")).tag("twoVertical")
-                            Text(lcUI("split_2h")).tag("twoHorizontal")
-                            Text(lcUI("split_3")).tag("threeSplit")
-                            Text(lcUI("split_4")).tag("fourGrid")
-                        }
-                        .onChange(of: splitGridLayoutRaw) { newVal in
-                            if let parsed = LCSplitGridLayout(rawValue: newVal) {
-                                LCSplitScreenGridManager.shared.layout = parsed
-                            }
-                        }
                     }
                     Toggle(lcUI("ask_container"), isOn: $ios18AskContainerOnLaunch)
                 }
