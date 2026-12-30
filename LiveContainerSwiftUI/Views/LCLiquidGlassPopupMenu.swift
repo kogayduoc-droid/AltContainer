@@ -371,8 +371,12 @@ struct LCLiquidGlassMenuOverlay: View {
     }
 
     private func glassMenuCard(maxHeight: CGFloat) -> some View {
-        let corner: CGFloat = 28
-        let rowsContent = VStack(spacing: 2) {
+        let corner: CGFloat = 26
+        let separatorCount = menu.actions.filter(\.isSeparatorBefore).count
+        let estimatedContentH = CGFloat(menu.actions.count) * 44 + CGFloat(separatorCount) * 9 + 18
+        let needsScroll = estimatedContentH > maxHeight
+
+        let rowsContent = VStack(spacing: 1) {
             ForEach(menu.actions) { action in
                 if action.isSeparatorBefore {
                     Rectangle()
@@ -397,7 +401,7 @@ struct LCLiquidGlassMenuOverlay: View {
                                 : Color.white.opacity(0.96))
 
                         Text(action.title)
-                            .font(.system(size: 16, weight: .medium))
+                            .font(lcAppFont(size: 15.5, weight: .medium))
                             .foregroundColor(action.isDestructive
                                 ? Color(red: 1.0, green: 69/255, blue: 58/255)
                                 : Color.white.opacity(0.96))
@@ -407,33 +411,26 @@ struct LCLiquidGlassMenuOverlay: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 18)
-                    .padding(.vertical, 11.5)
+                    .padding(.vertical, 10.5)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(LCGlassMenuRowButtonStyle())
             }
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 7)
 
         return Group {
-            if #available(iOS 16.0, *) {
-                ViewThatFits(in: .vertical) {
-                    rowsContent
-                    ScrollView(.vertical, showsIndicators: false) {
-                        rowsContent
-                    }
-                    .frame(height: maxHeight)
-                }
-            } else {
+            if needsScroll {
                 ScrollView(.vertical, showsIndicators: false) {
                     rowsContent
                 }
-                .frame(maxHeight: maxHeight)
+                .frame(height: maxHeight)
+            } else {
+                rowsContent
             }
         }
-        .frame(maxHeight: maxHeight)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .lcLiquidGlass(cornerRadius: corner, variant: .regular, interactive: false, accentGlow: true, shadowRadius: 26)
+        .lcLiquidGlass(cornerRadius: corner, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 24)
     }
 }
 

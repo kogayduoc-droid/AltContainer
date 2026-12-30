@@ -1452,8 +1452,8 @@ public struct MultitaskDockSwiftView: View {
         .onAppear { rotationLocked = LCHostOrientationLock.isLocked }
     }
 
-    /// Single continuous Liquid Glass pill that smoothly elongates vertically from
-    /// 44x44 circle -> tall vertical drawer (and shrinks back) with native iOS 26 glassEffect!
+    /// Single continuous dark frosted pill that smoothly elongates vertically from
+    /// 44x44 circle -> tall vertical drawer (and shrinks back) with zero square border!
     private var unifiedElongatingDockView: some View {
         let corner: CGFloat = 22
         return ZStack {
@@ -1466,14 +1466,14 @@ public struct MultitaskDockSwiftView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(dockManager.isCollapsed ? 0.68 : 0.60))
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .lcLiquidGlass(
-            cornerRadius: corner,
-            variant: .regular,
-            interactive: dockManager.isCollapsed,
-            accentGlow: false,
-            shadowRadius: 12
-        )
+        .overlay {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(Color.white.opacity(dockManager.isCollapsed ? 0.32 : 0.26), lineWidth: 0.8)
+        }
+        .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+        .animation(.easeInOut(duration: 0.22), value: dockManager.isCollapsed)
     }
 
     /// Original upstream LiveContainer Multitask Dock (verbatim):
