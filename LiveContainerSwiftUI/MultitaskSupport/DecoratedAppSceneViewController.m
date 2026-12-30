@@ -355,6 +355,62 @@
     }
 }
 
+- (void)snapToFrame:(CGRect)targetFrame {
+    if (CGRectIsEmpty(targetFrame)) {
+        return;
+    }
+    if (PiPManager.shared && [PiPManager.shared isPiPWithDecoratedVC:self]) {
+        [PiPManager.shared stopPiP];
+    }
+    self.isMaximized = NO;
+    [self.view.layer removeAllAnimations];
+    self.view.hidden = NO;
+    self.view.alpha = 1.0;
+    self.view.transform = CGAffineTransformIdentity;
+    if (self.view.superview) {
+        [self.view.superview bringSubviewToFront:self.view];
+    }
+    [self updateVerticalConstraints];
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
+
+    CGFloat navBarHeight = 44.0;
+    [UIView animateWithDuration:0.32
+                          delay:0
+         usingSpringWithDamping:0.84
+          initialSpringVelocity:0.3
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.navigationBar.hidden = NO;
+        self.navigationBar.alpha = 1.0;
+        self.view.frame = targetFrame;
+        self.view.layer.cornerRadius = 14.0;
+        self.view.layer.borderWidth = 1.0;
+        self.resizeHandle.alpha = 1.0;
+        [self.view layoutIfNeeded];
+    } completion:^(BOOL finished) {
+        self.navigationBar.hidden = NO;
+        self.navigationBar.alpha = 1.0;
+        [self.navigationBar setNeedsLayout];
+        [self.view layoutIfNeeded];
+        [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
+        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+            CGFloat contentH = MAX(100.0, (targetFrame.size.height - navBarHeight) / self.scaleRatio);
+            CGFloat contentW = MAX(100.0, targetFrame.size.width / self.scaleRatio);
+            if (UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
+                settings.frame = CGRectMake(0, 0, contentH, contentW);
+            } else {
+                settings.frame = CGRectMake(0, 0, contentW, contentH);
+            }
+        }];
+        [self updateOriginalFrame];
+        UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
+        UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
+        self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];
+    }];
+}
+
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;

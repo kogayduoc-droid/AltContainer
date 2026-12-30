@@ -662,6 +662,7 @@ enum LCHostOrientationLock {
     // MARK: - Tap outside to collapse + Right-edge screen pan to open (zero touch blocking)
 
     private var outsideTapGesture: UITapGestureRecognizer?
+    private var threeFingerTapGesture: UITapGestureRecognizer?
     private var rightEdgePanGesture: UIScreenEdgePanGestureRecognizer?
     private var leftEdgePanGesture: UIScreenEdgePanGestureRecognizer?
 
@@ -673,6 +674,14 @@ enum LCHostOrientationLock {
             gesture.cancelsTouchesInView = false
             window.addGestureRecognizer(gesture)
             outsideTapGesture = gesture
+        }
+        if threeFingerTapGesture == nil {
+            let threeTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap))
+            threeTap.numberOfTouchesRequired = 3
+            threeTap.cancelsTouchesInView = false
+            threeTap.delegate = self
+            window.addGestureRecognizer(threeTap)
+            threeFingerTapGesture = threeTap
         }
         if rightEdgePanGesture == nil {
             let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleRightEdgePan(_:)))
@@ -691,6 +700,11 @@ enum LCHostOrientationLock {
             leftEdgePanGesture = leftPan
         }
         installPopupPanGestureIfNeeded()
+    }
+
+    @objc private func handleThreeFingerTap() {
+        guard !isClassicOriginalDock else { return }
+        LCCardAppSwitcherManager.shared.toggle()
     }
 
     @objc private func handleOutsideTap() {
@@ -727,6 +741,9 @@ enum LCHostOrientationLock {
     }
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === threeFingerTapGesture {
+            return !isClassicOriginalDock
+        }
         if gestureRecognizer === popupPanGesture {
             return isVisible && isCollapsed && !isClassicOriginalDock
         }
@@ -1137,6 +1154,13 @@ enum LCHostOrientationLock {
             } else if self.isVisible {
                 self.updateDockFrame()
             }
+
+            if let targetView = view,
+               let snapRect = LCSplitScreenGridManager.shared.consumePendingSnapRectIfFresh() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                    LCSplitScreenGridManager.shared.snapWindow(targetView, to: snapRect)
+                }
+            }
         }
     }
     
@@ -1341,6 +1365,7 @@ public struct MultitaskDockSwiftView: View {
     @ObservedObject private var sharedModel = DataManager.shared.model
     @ObservedObject private var sortManager = LCAppSortManager.shared
     @ObservedObject private var bookmarkStore = LCBookmarkStore.shared
+    @ObservedObject private var gridManager = LCSplitScreenGridManager.shared
     @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var showQuickActions: Bool = true
     @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) private var uiStyle: String = "ios18"
     @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
@@ -1449,8 +1474,8 @@ public struct MultitaskDockSwiftView: View {
         .onAppear { rotationLocked = LCHostOrientationLock.isLocked }
     }
 
-    /// Single continuous dark frosted pill that smoothly elongates vertically from
-    /// 44x44 circle -> tall vertical drawer (and shrinks back) with zero square border!
+    /// Single continuous Liquid Glass pill that smoothly elongates vertically from
+    /// 44x44 circle -> tall vertical drawer (and shrinks back) with native iOS 26 glassEffect!
     private var unifiedElongatingDockView: some View {
         let corner: CGFloat = 22
         return ZStack {
@@ -1463,13 +1488,13 @@ public struct MultitaskDockSwiftView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(dockManager.isCollapsed ? 0.68 : 0.60))
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(Color.white.opacity(dockManager.isCollapsed ? 0.32 : 0.26), lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+        .lcLiquidGlass(
+            cornerRadius: corner,
+            variant: .regular,
+            interactive: dockManager.isCollapsed,
+            accentGlow: !dockManager.isCollapsed,
+            shadowRadius: 12
+        )
         .animation(.easeInOut(duration: 0.22), value: dockManager.isCollapsed)
     }
 
@@ -1756,6 +1781,42 @@ public struct MultitaskDockSwiftView: View {
                 .fill(Color.white.opacity(0.22))
                 .frame(width: 28, height: 1)
 
+            // Split-Screen Grid layout cycle (1 tap = cycle 2V/2H/3/4, 2 taps = tile all open apps)
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.purple.opacity(0.88), Color.indigo.opacity(0.88)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 38, height: 38)
+                Image(systemName: gridManager.layout.symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                gridManager.tileAllRunningWindows()
+                dockManager.setDockCollapsed(true)
+            }
+            .onTapGesture(count: 1) {
+                gridManager.cycleLayout()
+            }
+
+            // Card App Switcher button
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                LCCardAppSwitcherManager.shared.present()
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.cyan.opacity(0.88), Color.blue.opacity(0.88)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 38, height: 38)
+                    Image(systemName: "rectangle.stack.fill")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+            }
+            .buttonStyle(.plain)
+
             // Minimize / Restore from Fullscreen button
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -1924,6 +1985,7 @@ struct DrawerAppItemView: View {
     let entry: MultitaskDockSwiftView.DrawerEntry
     @EnvironmentObject var dockManager: MultitaskDockManager
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+    @State private var isGridDragging = false
 
     private let iconSize: CGFloat = 36
 
@@ -1940,7 +2002,7 @@ struct DrawerAppItemView: View {
             iconImage
                 .frame(width: iconSize, height: iconSize)
                 .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous))
-                .opacity(entry.state == .stopped ? 0.85 : 1.0)
+                .opacity(isGridDragging ? 0.35 : (entry.state == .stopped ? 0.85 : 1.0))
                 .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
 
             if let dotColor {
@@ -1956,6 +2018,40 @@ struct DrawerAppItemView: View {
             }
         }
         .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                .onChanged { value in
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    // Only start Split-Screen drag when user drags horizontally OUT of the dock
+                    // so vertical scrolling inside the app strip remains untouched.
+                    if !isGridDragging {
+                        guard dx > 18 && dx > dy * 1.15 else { return }
+                        isGridDragging = true
+                        let img = entry.appInfo?.iconIsDarkIcon(darkModeIcon)
+                        LCSplitScreenGridManager.shared.beginDrag(
+                            appName: entry.displayName,
+                            icon: img,
+                            at: value.location
+                        )
+                    } else {
+                        LCSplitScreenGridManager.shared.updateDrag(to: value.location)
+                    }
+                }
+                .onEnded { value in
+                    guard isGridDragging else { return }
+                    isGridDragging = false
+                    if let targetRect = LCSplitScreenGridManager.shared.endDrag(at: value.location) {
+                        dockManager.setDockCollapsed(true)
+                        if let runningView = entry.runningDockApp?.view {
+                            LCSplitScreenGridManager.shared.snapWindow(runningView, to: targetRect)
+                        } else if let model = entry.appModel {
+                            LCSplitScreenGridManager.shared.registerPendingSnap(rect: targetRect)
+                            launchApp(model, multitask: true)
+                        }
+                    }
+                }
+        )
         .onTapGesture(count: 2) {
             // Double-tap: close/terminate this app's running pop-up
             if let running = entry.runningDockApp {
@@ -2032,6 +2128,7 @@ struct DrawerAppItemView: View {
 
     private func launchApp(_ model: LCAppModel, multitask: Bool) {
         dockManager.setDockCollapsed(true)
+        LCAppUsageTracker.shared.recordLaunch(app: model)
         Task {
             do {
                 try await model.runApp(multitask: multitask)
@@ -2051,7 +2148,7 @@ struct DrawerAppItemView: View {
 
     @ViewBuilder
     private var iconImage: some View {
-        let useDark = darkModeIcon // icon-shape styles removed: always default artwork
+        let useDark = darkModeIcon
         if let uiImg = entry.appInfo?.iconIsDarkIcon(useDark) {
             Image(uiImage: uiImg)
                 .resizable()

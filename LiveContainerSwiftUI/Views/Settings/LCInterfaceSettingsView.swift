@@ -22,10 +22,13 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var ios18ShowQuickBar: Bool = true
     @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var ios18LargeIcons: Bool = false
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
+    @AppStorage("LCLiquidGlassEnabled", store: LCUtils.appGroupUserDefault) private var liquidGlassEnabled: Bool = true
+    @AppStorage("LCSplitScreenGridLayout_v1", store: LCUtils.appGroupUserDefault) private var splitGridLayoutRaw: String = "twoVertical"
     @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
 
     @ObservedObject private var sortManager = LCAppSortManager.shared
     @ObservedObject private var dockStore = LCDockStore.shared
+    @ObservedObject private var wallpaperLibrary = LCWallpaperLibraryStore.shared
 
     @Environment(\.colorScheme) private var systemColorScheme
 
@@ -106,9 +109,16 @@ struct LCInterfaceSettingsView: View {
                         .frame(maxWidth: 205)
                     }
 
-                    if #available(iOS 18.0, *) {
-                        Toggle(isOn: $darkModeIcon) {
-                            Text("lc.settings.darkModeIcon".loc)
+                    Toggle(isOn: $liquidGlassEnabled) {
+                        Label(lcUI("liquid_glass_toggle"), systemImage: "sparkles")
+                    }
+
+                    Toggle(isOn: $darkModeIcon) {
+                        Text("lc.settings.darkModeIcon".loc)
+                    }
+                    .onChange(of: darkModeIcon) { _ in
+                        for app in sortManager.sortedApps {
+                            app.appInfo.clearIconCache()
                         }
                     }
 
@@ -163,12 +173,85 @@ struct LCInterfaceSettingsView: View {
                     }
                     if #available(iOS 16.1, *) {
                         Toggle(lcUI("open_as_popup"), isOn: $ios18OpenAsPopup)
+                        Picker(lcUI("split_grid"), selection: $splitGridLayoutRaw) {
+                            Text(lcUI("split_2v")).tag("twoVertical")
+                            Text(lcUI("split_2h")).tag("twoHorizontal")
+                            Text(lcUI("split_3")).tag("threeSplit")
+                            Text(lcUI("split_4")).tag("fourGrid")
+                        }
+                        .onChange(of: splitGridLayoutRaw) { newVal in
+                            if let parsed = LCSplitGridLayout(rawValue: newVal) {
+                                LCSplitScreenGridManager.shared.layout = parsed
+                            }
+                        }
                     }
                     Toggle(lcUI("ask_container"), isOn: $ios18AskContainerOnLaunch)
                 }
 
                 Section(lcUI("wallpaper_section")) {
                     LCWallpaperPickerRows()
+
+                    if !wallpaperLibrary.items.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(lcUI("saved_wallpapers"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.secondary)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(wallpaperLibrary.items) { wp in
+                                        ZStack(alignment: .topTrailing) {
+                                            Button {
+                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                                wallpaperLibrary.apply(wp)
+                                            } label: {
+                                                Group {
+                                                    if let thumb = wallpaperLibrary.thumbnailImage(for: wp) {
+                                                        Image(uiImage: thumb)
+                                                            .resizable()
+                                                            .scaledToFill()
+                                                    } else {
+                                                        Color.secondary.opacity(0.25)
+                                                    }
+                                                }
+                                                .frame(width: 62, height: 96)
+                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                                .overlay {
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.7)
+                                                }
+                                                .overlay(alignment: .bottomLeading) {
+                                                    if wp.mediaType == "video" || wp.mediaType == "gif" {
+                                                        Text(wp.mediaType.uppercased())
+                                                            .font(.system(size: 8, weight: .bold))
+                                                            .foregroundColor(.white)
+                                                            .padding(.horizontal, 4)
+                                                            .padding(.vertical, 2)
+                                                            .background(Color.black.opacity(0.6), in: Capsule())
+                                                            .padding(4)
+                                                    }
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            Button {
+                                                wallpaperLibrary.delete(wp)
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.system(size: 16))
+                                                    .foregroundStyle(.white, .black.opacity(0.65))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .offset(x: 4, y: -4)
+                                        }
+                                        .padding(.top, 4)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
 
                 // Dock (Hotbar): pick up to 4 apps shown in the iOS-style bottom Dock.

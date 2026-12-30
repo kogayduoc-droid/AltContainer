@@ -418,49 +418,7 @@ struct LCLiquidGlassMenuOverlay: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxHeight: maxHeight)
-        .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 14/255, green: 20/255, blue: 34/255).opacity(0.70),
-                                Color(red: 9/255, green: 13/255, blue: 24/255).opacity(0.80)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(
-                        RadialGradient(
-                            colors: [Color.white.opacity(0.11), Color.clear],
-                            center: .topLeading,
-                            startRadius: 4,
-                            endRadius: 190
-                        )
-                    )
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.36),
-                            Color.white.opacity(0.12),
-                            Color.white.opacity(0.22)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
-        }
-        .shadow(color: .black.opacity(0.46), radius: 30, y: 14)
+        .lcLiquidGlass(cornerRadius: corner, variant: .regular, interactive: false, accentGlow: true, shadowRadius: 26)
     }
 }
 

@@ -12,6 +12,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -25,6 +26,12 @@ enum LCWidgetKind: String, Codable, CaseIterable, Identifiable {
     case appStatus
     case clock
     case battery
+    case memory
+    case certCountdown
+    case recentApps
+    case favorites
+    case screenTime
+    case surpriseMe
 
     var id: String { rawValue }
 
@@ -35,6 +42,12 @@ enum LCWidgetKind: String, Codable, CaseIterable, Identifiable {
         case .appStatus: return lcUI("widget_status")
         case .clock: return lcUI("widget_clock")
         case .battery: return lcUI("widget_battery")
+        case .memory: return lcUI("widget_memory")
+        case .certCountdown: return lcUI("widget_cert")
+        case .recentApps: return lcUI("widget_recent")
+        case .favorites: return lcUI("widget_favorites")
+        case .screenTime: return lcUI("widget_screentime")
+        case .surpriseMe: return lcUI("widget_surprise")
         }
     }
 
@@ -45,6 +58,12 @@ enum LCWidgetKind: String, Codable, CaseIterable, Identifiable {
         case .appStatus: return lcUI("widget_status_desc")
         case .clock: return lcUI("widget_clock_desc")
         case .battery: return lcUI("widget_battery_desc")
+        case .memory: return lcUI("widget_memory_desc")
+        case .certCountdown: return lcUI("widget_cert_desc")
+        case .recentApps: return lcUI("widget_recent_desc")
+        case .favorites: return lcUI("widget_favorites_desc")
+        case .screenTime: return lcUI("widget_screentime_desc")
+        case .surpriseMe: return lcUI("widget_surprise_desc")
         }
     }
 
@@ -55,6 +74,12 @@ enum LCWidgetKind: String, Codable, CaseIterable, Identifiable {
         case .appStatus: return "app.badge.checkmark.fill"
         case .clock: return "clock.fill"
         case .battery: return "battery.100.bolt"
+        case .memory: return "memorychip.fill"
+        case .certCountdown: return "checkmark.seal.fill"
+        case .recentApps: return "clock.arrow.circlepath"
+        case .favorites: return "star.fill"
+        case .screenTime: return "hourglass"
+        case .surpriseMe: return "dice.fill"
         }
     }
 }
@@ -355,7 +380,14 @@ struct LCHomeWidgetView: View {
 
     @EnvironmentObject private var sharedModel: SharedModel
     @ObservedObject private var weather = LCWeatherService.shared
+    @ObservedObject private var usageTracker = LCAppUsageTracker.shared
+    @ObservedObject private var customizer = LCAppCustomizationManager.shared
     @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var widgetScale: Double = 1.0
+    @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) private var accentKey: String = "cobalt"
+
+    private var accentColor: Color {
+        (LCiOS18Accent(rawValue: accentKey) ?? .cobalt).color
+    }
 
     private var clampedScale: CGFloat {
         CGFloat(min(max(widgetScale, 0.75), 1.35))
@@ -381,7 +413,7 @@ struct LCHomeWidgetView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.65)
                 }
                 .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
 
@@ -446,7 +478,303 @@ struct LCHomeWidgetView: View {
             clockWidget
         case .battery:
             batteryWidget
+        case .memory:
+            memoryWidget
+        case .certCountdown:
+            certCountdownWidget
+        case .recentApps:
+            appQuickGridWidget(
+                title: lcUI("widget_recent"),
+                symbol: "clock.arrow.circlepath",
+                tint: .cyan,
+                apps: usageTracker.recentApps(from: sharedModel.apps, limit: item.size == .medium ? 4 : 4)
+            )
+        case .favorites:
+            appQuickGridWidget(
+                title: lcUI("widget_favorites"),
+                symbol: "star.fill",
+                tint: .yellow,
+                apps: Array(customizer.favoriteApps(from: sharedModel.apps).prefix(4))
+            )
+        case .screenTime:
+            screenTimeWidget
+        case .surpriseMe:
+            surpriseMeWidget
         }
+    }
+
+    // 6. Memory (RAM) Widget
+    private var memoryWidget: some View {
+        let total = Double(ProcessInfo.processInfo.physicalMemory)
+        let avail = Double(os_proc_available_memory())
+        let ratio = total > 0 ? min(1.0, max(0.05, avail / total)) : 0.5
+        let availGB = String(format: "%.1f GB", avail / 1_073_741_824)
+        let totalGB = String(format: "%.0f GB", total / 1_073_741_824)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "memorychip.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.purple)
+                Text(lcUI("widget_memory"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.14), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(ratio))
+                        .stroke(
+                            LinearGradient(colors: [.purple, .cyan], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            style: StrokeStyle(lineWidth: 6, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int(round(ratio * 100)))%")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                .frame(width: 48, height: 48)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(availGB)
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .monospacedDigit()
+                    Text("\(lcUI("ram_available")) / \(totalGB)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lcLiquidGlass(cornerRadius: 22, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 0)
+    }
+
+    // 7. Certificate Countdown Widget
+    private var certCountdownWidget: some View {
+        let hasCert = LCSharedUtils.certificatePassword() != nil
+        let updateDate = LCUtils.appGroupUserDefault.object(forKey: "LCCertificateUpdateDate") as? Date
+        let daysTotal = 7.0
+        let elapsedDays = updateDate.map { Date().timeIntervalSince($0) / 86_400.0 } ?? 0
+        let remaining = max(0, daysTotal - elapsedDays)
+        let frac = hasCert ? min(1.0, max(0.0, remaining / daysTotal)) : 0
+        let ringColor: Color = !hasCert ? .gray : (remaining < 1.5 ? .red : (remaining < 3 ? .orange : .green))
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: hasCert ? "checkmark.seal.fill" : "exclamationmark.shield.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(ringColor)
+                Text(lcUI("widget_cert"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.14), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(frac))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text(hasCert ? "\(Int(ceil(remaining)))d" : "—")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                .frame(width: 48, height: 48)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(hasCert ? (remaining > 0 ? "\(Int(ceil(remaining))) \(lcUI("cert_days_left"))" : lcUI("cert_expired")) : lcUI("status_cert_missing"))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                    Text("JIT-less")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.65))
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lcLiquidGlass(cornerRadius: 22, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 0)
+    }
+
+    // 8 & 9. Recently Played / Favorites App Quick-Launch Grid Widget
+    private func appQuickGridWidget(title: String, symbol: String, tint: Color, apps list: [LCAppModel]) -> some View {
+        let iconSize: CGFloat = item.size == .medium ? 54 : 42
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(tint)
+                Text(title)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            Spacer(minLength: 0)
+
+            if list.isEmpty {
+                Text(lcUI("no_apps_found"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else if item.size == .medium {
+                HStack(spacing: 12) {
+                    ForEach(list.prefix(4), id: \.self) { app in
+                        quickLaunchIcon(app, size: iconSize)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(list.prefix(4), id: \.self) { app in
+                        quickLaunchIcon(app, size: iconSize)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lcLiquidGlass(cornerRadius: 22, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 0)
+    }
+
+    private func quickLaunchIcon(_ app: LCAppModel, size: CGFloat) -> some View {
+        Button {
+            guard !isEditing else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            NotificationCenter.default.post(
+                name: .lcQuickBarAction,
+                object: nil,
+                userInfo: ["action": "launchApp", "appKey": lcHomeAppKey(app)]
+            )
+        } label: {
+            if let img = app.appInfo.iconIsDarkIcon(false) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+                    .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(accentColor.opacity(0.35))
+                    .frame(width: size, height: size)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    // 10. Screen Time & Streak Widget
+    private var screenTimeWidget: some View {
+        let weekTotal = usageTracker.totalSeconds(in: .week)
+        let streak = usageTracker.currentStreakDays
+        let buckets = usageTracker.dailyTotals(in: .week)
+        let maxSec = max(60, buckets.map(\.seconds).max() ?? 60)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.indigo)
+                Text(lcUI("screen_time"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(1)
+                Spacer()
+                HStack(spacing: 3) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(.orange)
+                    Text("\(streak)")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.orange.opacity(0.22), in: Capsule())
+            }
+
+            Text(LCAppUsageTracker.formatDuration(weekTotal))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .monospacedDigit()
+
+            Spacer(minLength: 2)
+
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(Array(buckets.enumerated()), id: \.offset) { _, b in
+                    let ratio = CGFloat(min(1.0, b.seconds / maxSec))
+                    Capsule()
+                        .fill(LinearGradient(colors: [accentColor, accentColor.opacity(0.45)], startPoint: .top, endPoint: .bottom))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(5, 36 * ratio))
+                }
+            }
+            .frame(height: 36, alignment: .bottom)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lcLiquidGlass(cornerRadius: 22, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 0)
+    }
+
+    // 11. Surprise Me Random App Launcher Widget
+    private var surpriseMeWidget: some View {
+        Button {
+            guard !isEditing, let randomApp = sharedModel.apps.randomElement() else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            NotificationCenter.default.post(
+                name: .lcQuickBarAction,
+                object: nil,
+                userInfo: ["action": "launchApp", "appKey": lcHomeAppKey(randomApp)]
+            )
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "dice.fill")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(8)
+                        .background(LinearGradient(colors: [accentColor, .purple], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Spacer()
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.yellow.opacity(0.9))
+                }
+                Spacer(minLength: 0)
+                Text(lcUI("widget_surprise"))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                Text(lcUI("tap_random"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.72))
+                    .lineLimit(1)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .lcLiquidGlass(cornerRadius: 22, variant: .tinted, interactive: true, accentGlow: true, shadowRadius: 0)
+        }
+        .buttonStyle(.plain)
     }
 
     // 1. Media Widget (Photo / GIF / Short Video) with custom Fit/Fill, Zoom & Position

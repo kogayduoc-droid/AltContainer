@@ -187,7 +187,12 @@ struct LCSpringBoardView: View {
     // Brand-new iOS 18 2D free-placement grid store (apps, folders, widgets & GIFs)
     @ObservedObject private var gridStore = LCHomeGridStore.shared
     @ObservedObject private var customIconManager = LCCustomAppIconManager.shared
+    @ObservedObject private var appCustomizer = LCAppCustomizationManager.shared
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
+
+    @State private var showingAppRename = false
+    @State private var appRenameDraft = ""
+    @State private var renamingAppModel: LCAppModel? = nil
 
     // 2D Edit-mode drag state
     @State private var draggingItemId: String? = nil
@@ -632,6 +637,24 @@ struct LCSpringBoardView: View {
                 renamingFolderId = nil
             }
         }
+        .alert(lcUI("rename_app"), isPresented: $showingAppRename) {
+            TextField(lcUI("app_name_placeholder"), text: $appRenameDraft)
+            Button(lcUI("done")) {
+                if let app = renamingAppModel {
+                    appCustomizer.setCustomName(appRenameDraft, for: app)
+                }
+                renamingAppModel = nil
+            }
+            if let app = renamingAppModel, appCustomizer.hasCustomName(for: app) {
+                Button(lcUI("reset_app_name"), role: .destructive) {
+                    appCustomizer.setCustomName(nil, for: app)
+                    renamingAppModel = nil
+                }
+            }
+            Button("lc.common.cancel".loc, role: .cancel) {
+                renamingAppModel = nil
+            }
+        }
     }
 
     // MARK: - Wallpaper (Isolated Equatable Backdrop — Zero Flicker & Zero Edit Lag)
@@ -668,11 +691,7 @@ struct LCSpringBoardView: View {
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .padding(.horizontal, 13)
                         .frame(height: 32)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
-                        }
+                        .lcLiquidGlassCapsule(variant: .clear, interactive: true)
                     }
                     .buttonStyle(.plain)
 
@@ -689,11 +708,7 @@ struct LCSpringBoardView: View {
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .padding(.horizontal, 13)
                         .frame(height: 32)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
-                        }
+                        .lcLiquidGlassCapsule(variant: .clear, interactive: true, accentGlow: true)
                     }
                     .buttonStyle(.plain)
 
@@ -709,11 +724,7 @@ struct LCSpringBoardView: View {
                             .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                             .padding(.horizontal, 16)
                             .frame(height: 32)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
-                            }
+                            .lcLiquidGlassCapsule(variant: .clear, interactive: true)
                     }
                     .buttonStyle(.plain)
                 } else if installProgressVisible {
@@ -726,11 +737,7 @@ struct LCSpringBoardView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
-                    }
+                    .lcLiquidGlassCapsule(variant: .regular, interactive: false)
                 }
             }
             .padding(.horizontal, 20)
@@ -1607,7 +1614,7 @@ struct LCSpringBoardView: View {
                 .padding(.top, 4)
 
                 if !largeIcons {
-                    Text(model.appInfo.displayName() ?? model.displayName)
+                    Text(appCustomizer.displayName(for: model))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .lineLimit(1)
@@ -1670,6 +1677,17 @@ struct LCSpringBoardView: View {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                     isEditing = true
                 }
+            })
+            actions.append(LCGlassMenuAction(
+                title: appCustomizer.isFavorite(model) ? lcUI("favorite_remove") : lcUI("favorite_add"),
+                systemImage: appCustomizer.isFavorite(model) ? "star.slash.fill" : "star.fill"
+            ) {
+                appCustomizer.toggleFavorite(model)
+            })
+            actions.append(LCGlassMenuAction(title: lcUI("rename_app"), systemImage: "pencil") {
+                renamingAppModel = model
+                appRenameDraft = appCustomizer.displayName(for: model)
+                showingAppRename = true
             })
             actions.append(LCGlassMenuAction(title: lcUI("change_icon"), systemImage: "photo.on.rectangle.angled") {
                 LCCustomAppIconPickerPresenter.shared.presentPicker(for: appKey(model))
@@ -1858,6 +1876,23 @@ struct LCSpringBoardView: View {
                 Image(uiImage: uiImg)
                     .resizable()
                     .scaledToFill()
+                    .brightness(darkModeIcon ? -0.14 : 0)
+                    .contrast(darkModeIcon ? 1.12 : 1.0)
+                    .saturation(darkModeIcon ? 0.92 : 1.0)
+                    .overlay {
+                        if darkModeIcon {
+                            LinearGradient(
+                                colors: [
+                                    Color.black.opacity(0.18),
+                                    Color.black.opacity(0.32)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .blendMode(.multiply)
+                        }
+                    }
+                    .id("appicon-\(key)-\(darkModeIcon)")
             } else {
                 ZStack {
                     LinearGradient(
@@ -1865,7 +1900,7 @@ struct LCSpringBoardView: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                    Text(String((model.appInfo.displayName() ?? model.displayName).prefix(2)).uppercased())
+                    Text(String(appCustomizer.displayName(for: model).prefix(2)).uppercased())
                         .font(.system(size: size * 0.32, weight: .bold))
                         .foregroundColor(.white)
                 }
@@ -1874,6 +1909,19 @@ struct LCSpringBoardView: View {
         .frame(width: size, height: size)
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay {
+            if darkModeIcon && customEntry == nil {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.04)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.7
+                    )
+            }
+        }
         .shadow(color: applyShadow ? .black.opacity(0.35) : .clear, radius: applyShadow ? 9 : 0, y: applyShadow ? 4 : 0)
     }
 
@@ -1924,11 +1972,7 @@ struct LCSpringBoardView: View {
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .padding(.horizontal, 14)
                         .frame(height: 30)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.5)
-                        }
+                        .lcLiquidGlassCapsule(variant: .clear, interactive: true)
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -1979,10 +2023,8 @@ struct LCSpringBoardView: View {
         }
     }
 
-    /// Bottom Dock (Hotbar) sized like the iOS Dock: a near-full-width frosted bar
-    /// holding up to 4 apps in one row. Only the pinned apps are laid out
-    /// (equal spacers around/between them), so with 1-2 apps left they stay centred.
-    /// Pinned apps are customisable (long-press an app → Add to Dock, or Interface Settings → Dock (Hotbar)).
+    /// Bottom Dock (Hotbar) sized like the iOS Dock: a near-full-width Liquid Glass bar
+    /// holding up to 4 apps in one row.
     private var dockView: some View {
         let dockIconSize: CGFloat = iconDimension
         let dockApps = dockStore.dockApps(from: apps)
@@ -2000,20 +2042,11 @@ struct LCSpringBoardView: View {
         .padding(.vertical, 16)
         .padding(.horizontal, 14)
         .frame(maxWidth: isWideLayout ? 680 : .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: dockCorner, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: dockCorner, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
-        }
-        .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+        .lcLiquidGlass(cornerRadius: dockCorner, variant: .clear, interactive: true, accentGlow: false, shadowRadius: 20)
     }
 
-    /// Vertical frosted-glass Hotbar docked on the LEFT edge when rotated to Landscape.
-    /// Shows the same up-to-4 pinned Dock apps as the portrait Dock, stacked vertically.
+    /// Vertical Liquid Glass Hotbar docked on the LEFT edge when rotated to Landscape.
     private var leftLandscapeDock: some View {
-        // Keep the Hotbar big/normal-sized in landscape (same icon size as the
-        // portrait Dock as far as the short screen height allows) instead of
-        // shrinking it just because the device rotated.
         let dockIconSize: CGFloat = isCompactLandscape ? min(iconDimension, 56) : 58
         let dockApps = dockStore.dockApps(from: apps)
         let dockCorner: CGFloat = isCompactLandscape ? 26 : 32
@@ -2028,12 +2061,7 @@ struct LCSpringBoardView: View {
             }
             .padding(.vertical, isCompactLandscape ? 14 : 18)
             .padding(.horizontal, isCompactLandscape ? 12 : 14)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: dockCorner, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: dockCorner, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
-            }
-            .shadow(color: .black.opacity(0.32), radius: 18, x: 4, y: 6)
+            .lcLiquidGlass(cornerRadius: dockCorner, variant: .clear, interactive: true, accentGlow: false, shadowRadius: 18)
             Spacer(minLength: 0)
         }
         .padding(.leading, 10)
@@ -2584,7 +2612,7 @@ enum LCWallpaperManager {
         return "image"
     }
 
-    static func saveWallpaper(from sourceURL: URL, forcedType: String? = nil) throws -> (filename: String, type: String) {
+    static func saveWallpaper(from sourceURL: URL, forcedType: String? = nil, saveToLibrary: Bool = true) throws -> (filename: String, type: String) {
         let fm = FileManager.default
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer {
@@ -2615,6 +2643,10 @@ enum LCWallpaperManager {
             try fm.removeItem(at: destURL)
         }
         try fm.copyItem(at: sourceURL, to: destURL)
+
+        if saveToLibrary {
+            LCWallpaperLibraryStore.shared.addCopy(from: destURL, mediaType: detectedType)
+        }
 
         let defaults = LCUtils.appGroupUserDefault
         defaults.set(detectedType, forKey: "LCiOS18WallpaperType")

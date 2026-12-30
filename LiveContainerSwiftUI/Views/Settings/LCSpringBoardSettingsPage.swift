@@ -20,6 +20,7 @@ struct LCSpringBoardSettingsPage: View {
         case multitask
         case storage
         case dataManagement
+        case screenTime
 
         var id: String {
             switch self {
@@ -28,6 +29,7 @@ struct LCSpringBoardSettingsPage: View {
             case .multitask: return "multitask"
             case .storage: return "storage"
             case .dataManagement: return "dataManagement"
+            case .screenTime: return "screenTime"
             }
         }
     }
@@ -37,8 +39,10 @@ struct LCSpringBoardSettingsPage: View {
     let onReturnHome: () -> Void
 
     @EnvironmentObject private var sharedModel: SharedModel
+    @ObservedObject private var usageTracker = LCAppUsageTracker.shared
 
     @State private var activeSubpage: SettingsSubpage?
+    @State private var searchQuery = ""
     @State private var errorShow = false
     @State private var errorInfo = ""
     @State private var successShow = false
@@ -84,31 +88,59 @@ struct LCSpringBoardSettingsPage: View {
     private var primaryText: Color { .white }
     private var secondaryText: Color { Color.white.opacity(0.68) }
 
+    private func matchesSearch(_ keywords: String) -> Bool {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        return keywords.localizedCaseInsensitiveContains(q)
+    }
+
     var body: some View {
         ZStack {
-            // Subtle frosted veil over wallpaper so every card & label stays razor-sharp
+            // Subtle frosted veil over wallpaper so every Liquid Glass card stays crisp
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .opacity(0.42)
-                .overlay(Color.black.opacity(isDark ? 0.36 : 0.24))
+                .opacity(0.32)
+                .overlay(Color.black.opacity(isDark ? 0.28 : 0.18))
                 .ignoresSafeArea()
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
                     headerSection
-                    statusOverviewGrid
+                    settingsSearchBar
 
-                    if sharedModel.multiLCStatus != 2 {
+                    if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        statusOverviewGrid
+                    }
+
+                    if matchesSearch("screen time usage streak playtime thoi gian su dung chuoi") {
+                        screenTimeQuickCard
+                    }
+
+                    if sharedModel.multiLCStatus != 2 && matchesSearch("jitless certificate cert sidestore altstore chung chi ky") {
                         jitlessCertificateCard
                     }
 
-                    multitaskAndMultiLCCard
-                    jitAndEmulatorCard
-                    storageAndDataCard
-                    behaviorCard
-                    aboutCard
+                    if matchesSearch("multitask multi lc split grid switcher da nhiem chia o") {
+                        multitaskAndMultiLCCard
+                    }
 
-                    if sharedModel.developerMode {
+                    if matchesSearch("jit emulator 32 bit stikdebug sidestore server udid gia lap") {
+                        jitAndEmulatorCard
+                    }
+
+                    if matchesSearch("storage data notifications cache luu tru du lieu thong bao") {
+                        storageAndDataCard
+                    }
+
+                    if matchesSearch("behavior dynamic colors frame icon silent switch sign hiding hanh vi tuy chon") {
+                        behaviorCard
+                    }
+
+                    if matchesSearch("about alt container github livecontainer thong tin phien ban") {
+                        aboutCard
+                    }
+
+                    if sharedModel.developerMode && matchesSearch("developer flex dyld export nuke watchdog debug") {
                         developerCard
                     }
 
@@ -227,6 +259,73 @@ struct LCSpringBoardSettingsPage: View {
         }
         .padding(.horizontal, 4)
         .padding(.top, 4)
+    }
+
+    private var settingsSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white.opacity(0.68))
+            TextField(lcUI("settings_search"), text: $searchQuery)
+                .font(.system(size: 15))
+                .foregroundColor(.white)
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(.white.opacity(0.65))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .lcLiquidGlass(cornerRadius: 16, variant: .clear, interactive: true, accentGlow: false, shadowRadius: 8)
+    }
+
+    private var screenTimeQuickCard: some View {
+        let weekTotal = usageTracker.totalSeconds(in: .week)
+        let streak = usageTracker.currentStreakDays
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            activeSubpage = .screenTime
+        } label: {
+            HStack(spacing: 12) {
+                iconBadge(systemImage: "hourglass", colors: [.indigo, .purple])
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lcUI("screen_time"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(primaryText)
+                    Text("\(LCAppUsageTracker.formatDuration(weekTotal)) · \(streak) \(lcUI("screen_time_days"))")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(secondaryText)
+                }
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(.orange)
+                    Text("\(streak)")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.orange.opacity(0.20), in: Capsule())
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+            .modifier(LCGlassCardStyle(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
     }
 
     private var statusOverviewGrid: some View {
@@ -710,6 +809,8 @@ struct LCSpringBoardSettingsPage: View {
                     LCStorageManagementView()
                 case .dataManagement:
                     LCDataManagementView()
+                case .screenTime:
+                    LCScreenTimeView()
                 }
             }
             .toolbar {
@@ -1037,39 +1138,12 @@ private struct LCGlassCardStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 16/255, green: 22/255, blue: 38/255).opacity(0.56),
-                                    Color(red: 10/255, green: 14/255, blue: 26/255).opacity(0.68)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.28),
-                                Color.white.opacity(0.08),
-                                Color.white.opacity(0.16)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
-            }
-            .shadow(color: .black.opacity(0.26), radius: 14, y: 6)
+            .lcLiquidGlass(
+                cornerRadius: cornerRadius,
+                variant: .regular,
+                interactive: false,
+                accentGlow: false,
+                shadowRadius: 12
+            )
     }
 }
