@@ -383,12 +383,7 @@ struct LCSpringBoardView: View {
                 topBar
 
                 if isLandscape {
-                    HStack(spacing: 0) {
-                        if page >= 0 && page < homePageCount {
-                            leftLandscapeDock
-                                .transition(.move(edge: .leading).combined(with: .opacity))
-                        }
-
+                    ZStack(alignment: .leading) {
                         TabView(selection: $page) {
                             LCSpringBoardSettingsPage(
                                 isDark: isDark,
@@ -410,8 +405,13 @@ struct LCSpringBoardView: View {
                                 .tag(homePageCount)
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
+
+                        leftLandscapeDock
+                            .opacity(page >= 0 && page < homePageCount ? 1 : 0)
+                            .offset(x: page >= 0 && page < homePageCount ? 0 : -110)
+                            .allowsHitTesting(page >= 0 && page < homePageCount)
+                            .animation(.easeOut(duration: 0.24), value: page)
                     }
-                    .animation(.easeOut(duration: 0.22), value: page)
                 } else {
                     ZStack(alignment: .bottom) {
                         TabView(selection: $page) {
@@ -779,6 +779,7 @@ struct LCSpringBoardView: View {
         let colGap: CGFloat = isCompactLandscape ? 10 : (isWideLayout ? 18 : 12)
         let rowGap: CGFloat = isCompactLandscape ? 8 : (isWideLayout ? 14 : 10)
         let coordSpace = "lcGridPage-\(pageIndex)"
+        let landscapeDockInset: CGFloat = isLandscape ? (isCompactLandscape ? 88 : 96) : 0
 
         let appByKey = Dictionary(apps.map { (appKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         let folderById = Dictionary(folderStore.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -815,6 +816,7 @@ struct LCSpringBoardView: View {
                 ForEach(pagePlacements) { placement in
                     let rect = gridCellRect(col: placement.col, row: placement.row, colSpan: placement.colSpan, rowSpan: placement.rowSpan, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
                     let isDragged = (draggingItemId == placement.id)
+                    let isStackTarget = (stackTargetId == placement.id)
                     let posX = isDragged ? (dragFingerPos.x + dragAnchorOffset.width) : rect.midX
                     let posY = isDragged ? (dragFingerPos.y + dragAnchorOffset.height) : rect.midY
                     let hashIdx = abs(placement.id.hashValue)
@@ -834,9 +836,21 @@ struct LCSpringBoardView: View {
                         }
                     }
                     .frame(width: rect.width, height: placement.isWidget ? widgetExactH : rect.height)
+                    .background {
+                        if isStackTarget && !placement.isWidget {
+                            RoundedRectangle(cornerRadius: iconDimension * 0.30, style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .frame(width: iconDimension + 14, height: iconDimension + 14)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: iconDimension * 0.30, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.5)
+                                }
+                                .offset(y: largeIcons ? 0 : -10)
+                        }
+                    }
                     // Rigidly bond icon + label as a single layer so they NEVER split apart during drag!
                     .compositingGroup()
-                    .scaleEffect(isDragged ? 1.09 : (stackTargetId == placement.id ? 1.12 : 1.0))
+                    .scaleEffect(isDragged ? 1.09 : (isStackTarget ? 1.12 : 1.0))
                     .rotationEffect(.degrees(isDragged ? dragTiltAngle : 0))
                     .shadow(color: isDragged ? .black.opacity(0.40) : .clear, radius: isDragged ? 18 : 0, y: isDragged ? 10 : 0)
                     .position(x: posX, y: posY)
@@ -887,6 +901,7 @@ struct LCSpringBoardView: View {
             .coordinateSpace(name: coordSpace)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .padding(.leading, landscapeDockInset)
         .frame(maxWidth: isLandscape ? 1100 : 900)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1013,13 +1028,13 @@ struct LCSpringBoardView: View {
         let clampedCol = min(max(0, nextCol), max(0, cols - placement.colSpan))
         let clampedRow = min(max(0, nextRow), max(0, rows - placement.rowSpan))
 
-        // For 1x1 apps, check if the user is hovering directly over the center of another 1x1 app or folder to stack
+        // For 1x1 apps, check if the user is hovering directly over another 1x1 app or folder to stack
         if placement.isApp {
             let hoverCol = min(max(0, Int(round(floatCol))), max(0, cols - 1))
             let hoverRow = min(max(0, Int(round(floatRow))), max(0, rows - 1))
             let cellCenterX = padX + CGFloat(hoverCol) * stepX + cellW / 2
             let cellCenterY = padTop + CGFloat(hoverRow) * stepY + cellH / 2
-            let nearCenter = abs(itemCenterX - cellCenterX) < cellW * 0.28 && abs(itemCenterY - cellCenterY) < cellH * 0.28
+            let nearCenter = abs(itemCenterX - cellCenterX) < cellW * 0.45 && abs(itemCenterY - cellCenterY) < cellH * 0.45
 
             if nearCenter,
                let target = gridStore.itemAt(page: pageIndex, col: hoverCol, row: hoverRow, excluding: placement.id),
@@ -1027,7 +1042,7 @@ struct LCSpringBoardView: View {
                 if stackTargetId != target.id {
                     stackTargetId = target.id
                     stackHoverSince = Date()
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
                 dragTargetCol = hoverCol
                 dragTargetRow = hoverRow
@@ -1066,7 +1081,6 @@ struct LCSpringBoardView: View {
         rows: Int
     ) {
         let hoveredStackId = stackTargetId
-        let held = stackHoverSince.map { Date().timeIntervalSince($0) } ?? 0
         let livePlacement = gridStore.placement(id: placementId)
 
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
@@ -1081,7 +1095,7 @@ struct LCSpringBoardView: View {
 
         guard let placement = livePlacement else { return }
 
-        // Stack into folder if a 1x1 app was held over another 1x1 app or dropped onto a folder
+        // Stack into folder immediately when a 1x1 app is dropped directly onto another 1x1 app or folder
         if let draggedAppKey = placement.appKey,
            let targetId = hoveredStackId {
             if targetId.hasPrefix("folder:") {
@@ -1092,7 +1106,7 @@ struct LCSpringBoardView: View {
                     syncGrid()
                     return
                 }
-            } else if targetId.hasPrefix("app:"), held >= 0.35 {
+            } else if targetId.hasPrefix("app:") {
                 let targetAppKey = String(targetId.dropFirst(4))
                 if targetAppKey != draggedAppKey {
                     stackDraggedApp(draggedAppKey, ontoKey: targetAppKey)

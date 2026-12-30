@@ -11,8 +11,10 @@
 //    automatically adapts when `accessibilityReduceTransparency` is enabled.
 //
 
+import CoreText
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum LCLiquidGlassVariant {
     case clear          // Airy transparent glass (Dock, Search Pill, Folders, Edit Mode pills)
@@ -179,14 +181,166 @@ enum LCAppFontStyle: String, CaseIterable, Identifiable {
 }
 
 func lcAppFont(size: CGFloat, weight: Font.Weight = .regular, styleRaw: String? = nil, scale: Double? = nil) -> Font {
+    _ = LCCustomFontManager.shared
     let raw = styleRaw ?? LCUtils.appGroupUserDefault.string(forKey: "LCiOS18FontStyle") ?? "default"
     let savedScale = scale ?? {
         let v = LCUtils.appGroupUserDefault.double(forKey: "LCiOS18FontScale")
         return v > 0.5 ? v : 1.0
     }()
-    let design = (LCAppFontStyle(rawValue: raw) ?? .default).design
     let clamped = CGFloat(min(max(savedScale, 0.85), 1.20))
+    if raw.hasPrefix("custom:") {
+        let psName = String(raw.dropFirst(7))
+        if !psName.isEmpty {
+            return .custom(psName, size: size * clamped)
+        }
+    }
+    let design = (LCAppFontStyle(rawValue: raw) ?? .default).design
     return .system(size: size * clamped, weight: weight, design: design)
+}
+
+// MARK: - Custom Font File Manager (.otf / .ttf / .ttc)
+
+struct LCCustomFontItem: Codable, Identifiable, Equatable {
+    let id: String
+    let displayName: String
+    let postScriptName: String
+    let fileName: String
+
+    var styleKey: String { "custom:\(postScriptName)" }
+}
+
+final class LCCustomFontManager: ObservableObject {
+    static let shared = LCCustomFontManager()
+
+    @Published private(set) var fonts: [LCCustomFontItem] = []
+
+    private let storageKey = "LCCustomFontsList_v1"
+
+    private var fontsDirectory: URL {
+        let dir = LCPath.lcGroupDocPath.appendingPathComponent("CustomFonts", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private init() {
+        load()
+        registerAllFonts()
+    }
+
+    private func load() {
+        guard let data = LCUtils.appGroupUserDefault.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([LCCustomFontItem].self, from: data) else {
+            fonts = []
+            return
+        }
+        fonts = decoded
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(fonts) {
+            LCUtils.appGroupUserDefault.set(data, forKey: storageKey)
+        }
+    }
+
+    private func registerAllFonts() {
+        for item in fonts {
+            let url = fontsDirectory.appendingPathComponent(item.fileName)
+            if FileManager.default.fileExists(atPath: url.path) {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+    }
+
+    @discardableResult
+    func importFont(from sourceURL: URL) -> LCCustomFontItem? {
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer { if scoped { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let ext = sourceURL.pathExtension.lowercased()
+        let allowed = ["otf", "ttf", "ttc"]
+        let finalExt = allowed.contains(ext) ? ext : "ttf"
+        let id = UUID().uuidString
+        let fileName = "\(id).\(finalExt)"
+        let destURL = fontsDirectory.appendingPathComponent(fileName)
+
+        do {
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+        } catch {
+            return nil
+        }
+
+        guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(destURL as CFURL) as? [CTFontDescriptor],
+              let firstDesc = descriptors.first,
+              let psName = CTFontDescriptorCopyAttribute(firstDesc, kCTFontNameAttribute) as? String,
+              !psName.isEmpty else {
+            try? FileManager.default.removeItem(at: destURL)
+            return nil
+        }
+
+        CTFontManagerRegisterFontsForURL(destURL as CFURL, .process, nil)
+
+        let rawDisplay = (CTFontDescriptorCopyAttribute(firstDesc, kCTFontDisplayNameAttribute) as? String)
+            ?? sourceURL.deletingPathExtension().lastPathComponent
+        let item = LCCustomFontItem(
+            id: id,
+            displayName: rawDisplay.isEmpty ? psName : rawDisplay,
+            postScriptName: psName,
+            fileName: fileName
+        )
+
+        DispatchQueue.main.async {
+            self.fonts.removeAll { $0.postScriptName == psName }
+            self.fonts.insert(item, at: 0)
+            self.persist()
+            LCUtils.appGroupUserDefault.set(item.styleKey, forKey: "LCiOS18FontStyle")
+        }
+        return item
+    }
+
+    func deleteFont(_ item: LCCustomFontItem) {
+        let url = fontsDirectory.appendingPathComponent(item.fileName)
+        CTFontManagerUnregisterFontsForURL(url as CFURL, .process, nil)
+        try? FileManager.default.removeItem(at: url)
+        fonts.removeAll { $0.id == item.id }
+        persist()
+        if LCUtils.appGroupUserDefault.string(forKey: "LCiOS18FontStyle") == item.styleKey {
+            LCUtils.appGroupUserDefault.set("default", forKey: "LCiOS18FontStyle")
+        }
+    }
+}
+
+final class LCCustomFontPickerPresenter: NSObject, UIDocumentPickerDelegate {
+    static let shared = LCCustomFontPickerPresenter()
+
+    func presentPicker() {
+        DispatchQueue.main.async {
+            guard let presenter = lcTopViewController() else { return }
+            var types: [UTType] = [.font]
+            for ext in ["otf", "ttf", "ttc"] {
+                if let ut = UTType(filenameExtension: ext), !types.contains(ut) {
+                    types.append(ut)
+                }
+            }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        if LCCustomFontManager.shared.importFont(from: url) != nil {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        } else {
+            lcShowError(lcUI("font_import_failed"))
+        }
+    }
 }
 
 extension View {

@@ -30,6 +30,7 @@ struct LCInterfaceSettingsView: View {
     @ObservedObject private var sortManager = LCAppSortManager.shared
     @ObservedObject private var dockStore = LCDockStore.shared
     @ObservedObject private var wallpaperLibrary = LCWallpaperLibraryStore.shared
+    @ObservedObject private var customFontManager = LCCustomFontManager.shared
 
     @Environment(\.colorScheme) private var systemColorScheme
 
@@ -156,6 +157,48 @@ struct LCInterfaceSettingsView: View {
                             Text(lcUI("font_mono")).tag("monospaced")
                         }
                         .pickerStyle(.segmented)
+                    }
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        LCCustomFontPickerPresenter.shared.presentPicker()
+                    } label: {
+                        Label(lcUI("font_import_btn"), systemImage: "textformat.badge.plus")
+                    }
+
+                    if !customFontManager.fonts.isEmpty {
+                        ForEach(customFontManager.fonts) { item in
+                            HStack(spacing: 10) {
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    fontStyle = item.styleKey
+                                } label: {
+                                    HStack {
+                                        Text(item.displayName)
+                                            .font(.custom(item.postScriptName, size: 15))
+                                            .foregroundColor(.primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if fontStyle == item.styleKey {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundColor(previewAccent)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button(role: .destructive) {
+                                    customFontManager.deleteFont(item)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(.red.opacity(0.85))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {

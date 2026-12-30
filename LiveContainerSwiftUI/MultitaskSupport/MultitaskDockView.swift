@@ -1664,12 +1664,10 @@ public struct MultitaskDockSwiftView: View {
     private var expandedVerticalDrawerBar: some View {
         let isMaxVisible = dockManager.hasMaximizedVisibleWindow()
         return VStack(spacing: 6) {
-            if showQuickActions {
-                panelSegmentToggle
-            }
+            panelSegmentToggle
 
             Group {
-                if dockManager.dockPanelMode == .actions && showQuickActions {
+                if dockManager.dockPanelMode == .actions {
                     actionsPanel
                         .transition(.opacity)
                 } else {
@@ -1702,7 +1700,7 @@ public struct MultitaskDockSwiftView: View {
 
     /// Two-segment switch between the app slider and the quick-actions panel.
     private var panelSegmentToggle: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             segmentButton(icon: "square.grid.2x2.fill", selected: dockManager.dockPanelMode == .apps) {
                 dockManager.dockPanelMode = .apps
             }
@@ -1710,8 +1708,8 @@ public struct MultitaskDockSwiftView: View {
                 dockManager.dockPanelMode = .actions
             }
         }
-        .padding(2)
-        .background(Color.white.opacity(0.14), in: Capsule())
+        .padding(3)
+        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func segmentButton(icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1722,10 +1720,11 @@ public struct MultitaskDockSwiftView: View {
             }
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(selected ? .black : .white)
-                .frame(width: 24, height: 30)
-                .background(selected ? Color.white : Color.clear, in: Capsule())
+                .frame(width: 40, height: 28)
+                .background(selected ? Color.white : Color.white.opacity(0.001), in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -1746,11 +1745,9 @@ public struct MultitaskDockSwiftView: View {
             .clipped()
             .id(dockManager.activeStateVersion)
             .onTapGesture {
-                if showQuickActions {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        dockManager.dockPanelMode = .actions
-                    }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeOut(duration: 0.22)) {
+                    dockManager.dockPanelMode = .actions
                 }
             }
 

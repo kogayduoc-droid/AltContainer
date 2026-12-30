@@ -12,6 +12,7 @@
 
 import AVFoundation
 import Foundation
+import ImageIO
 import os
 import PhotosUI
 import SwiftUI
@@ -404,7 +405,18 @@ struct LCHomeWidgetView: View {
         return base
     }
 
+    private var isTransparentMedia: Bool {
+        guard item.kind == .media,
+              item.mediaType != "video",
+              let file = item.mediaFile, !file.isEmpty,
+              let url = LCWallpaperManager.currentWallpaperURL(filename: file) else {
+            return false
+        }
+        return LCWidgetMediaCache.shared.hasTransparentBackground(url: url, version: item.mediaVersion ?? 0)
+    }
+
     var body: some View {
+        let transparentSticker = isTransparentMedia
         ZStack(alignment: .topLeading) {
             widgetBody
                 .frame(maxWidth: .infinity)
@@ -412,10 +424,12 @@ struct LCHomeWidgetView: View {
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.65)
+                    if !transparentSticker {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                    }
                 }
-                .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
+                .shadow(color: transparentSticker ? .clear : .black.opacity(0.28), radius: transparentSticker ? 0 : 12, y: transparentSticker ? 0 : 5)
 
             if isEditing {
                 Button(action: onRemove) {
@@ -784,9 +798,12 @@ struct LCHomeWidgetView: View {
         let zoom = CGFloat(min(max(item.mediaZoom ?? 1.0, 0.5), 2.5))
         let offX = CGFloat(min(max(item.mediaOffsetX ?? 0.0, -1.0), 1.0))
         let offY = CGFloat(min(max(item.mediaOffsetY ?? 0.0, -1.0), 1.0))
+        let transparentSticker = isTransparentMedia
 
         return ZStack {
-            Color.black.opacity(0.85)
+            if !transparentSticker {
+                Color.black.opacity(0.85)
+            }
             if let url {
                 GeometryReader { geo in
                     Group {
@@ -796,7 +813,7 @@ struct LCHomeWidgetView: View {
                         } else if item.mediaType == "gif" {
                             LCAnimatedGIFWallpaperView(url: url, fitMode: item.mediaFitMode ?? "fill")
                                 .id("wgif-\(item.id)-\(item.mediaVersion ?? 0)-\(item.mediaFitMode ?? "fill")")
-                        } else if let img = UIImage(contentsOfFile: url.path) {
+                        } else if let img = LCWidgetMediaCache.shared.image(for: url, version: item.mediaVersion ?? 0) {
                             if isFit {
                                 Image(uiImage: img)
                                     .resizable()
@@ -1304,6 +1321,15 @@ struct LCMediaWidgetAdjustView: View {
         store.widgets.first(where: { $0.id == widgetId })
     }
 
+    private func previewItem(from base: LCWidgetItem) -> LCWidgetItem {
+        var copy = base
+        copy.mediaFitMode = fitMode
+        copy.mediaZoom = zoom
+        copy.mediaOffsetX = offsetX
+        copy.mediaOffsetY = offsetY
+        return copy
+    }
+
     var body: some View {
         Form {
             if let item {
@@ -1312,7 +1338,7 @@ struct LCMediaWidgetAdjustView: View {
                         Spacer()
                         let previewW: CGFloat = item.size == .medium ? 328 : 164
                         let previewH: CGFloat = 164
-                        LCHomeWidgetView(item: item, isEditing: false, jiggleAngle: 0, exactHeight: previewH, onRemove: {})
+                        LCHomeWidgetView(item: previewItem(from: item), isEditing: false, jiggleAngle: 0, exactHeight: previewH, onRemove: {})
                             .frame(width: previewW, height: previewH)
                             .gesture(
                                 DragGesture(minimumDistance: 2)
@@ -1321,10 +1347,10 @@ struct LCMediaWidgetAdjustView: View {
                                         let ny = Double(dragStartOffset.height) + Double(value.translation.height / (previewH * 0.5))
                                         offsetX = min(max(nx, -1.0), 1.0)
                                         offsetY = min(max(ny, -1.0), 1.0)
-                                        persist()
                                     }
                                     .onEnded { _ in
                                         dragStartOffset = CGSize(width: offsetX, height: offsetY)
+                                        persist()
                                     }
                             )
                         Spacer()
@@ -1349,8 +1375,9 @@ struct LCMediaWidgetAdjustView: View {
                                 .foregroundColor(.secondary)
                                 .monospacedDigit()
                         }
-                        Slider(value: $zoom, in: 0.5...2.5, step: 0.05)
-                            .onChange(of: zoom) { _ in persist() }
+                        Slider(value: $zoom, in: 0.5...2.5, step: 0.05) { editing in
+                            if !editing { persist() }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -1361,11 +1388,10 @@ struct LCMediaWidgetAdjustView: View {
                                 .foregroundColor(.secondary)
                                 .monospacedDigit()
                         }
-                        Slider(value: $offsetX, in: -1.0...1.0, step: 0.02)
-                            .onChange(of: offsetX) { _ in
-                                dragStartOffset.width = offsetX
-                                persist()
-                            }
+                        Slider(value: $offsetX, in: -1.0...1.0, step: 0.02) { editing in
+                            dragStartOffset.width = offsetX
+                            if !editing { persist() }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -1376,11 +1402,10 @@ struct LCMediaWidgetAdjustView: View {
                                 .foregroundColor(.secondary)
                                 .monospacedDigit()
                         }
-                        Slider(value: $offsetY, in: -1.0...1.0, step: 0.02)
-                            .onChange(of: offsetY) { _ in
-                                dragStartOffset.height = offsetY
-                                persist()
-                            }
+                        Slider(value: $offsetY, in: -1.0...1.0, step: 0.02) { editing in
+                            dragStartOffset.height = offsetY
+                            if !editing { persist() }
+                        }
                     }
                 }
 
@@ -1415,6 +1440,9 @@ struct LCMediaWidgetAdjustView: View {
                 dragStartOffset = CGSize(width: offsetX, height: offsetY)
             }
         }
+        .onDisappear {
+            persist()
+        }
     }
 
     private func persist() {
@@ -1437,5 +1465,90 @@ struct LCMediaWidgetAdjustSheet: View {
                 }
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+// MARK: - In-Memory Widget Media Cache & Transparency Detector
+
+final class LCWidgetMediaCache {
+    static let shared = LCWidgetMediaCache()
+
+    private let imageCache = NSCache<NSString, UIImage>()
+    private var transparencyCache: [String: Bool] = [:]
+    private let lock = NSLock()
+
+    private init() {
+        imageCache.countLimit = 24
+    }
+
+    func image(for url: URL, version: Int) -> UIImage? {
+        let key = "\(url.path)-\(version)" as NSString
+        if let cached = imageCache.object(forKey: key) {
+            return cached
+        }
+        guard let img = UIImage(contentsOfFile: url.path) else { return nil }
+        imageCache.setObject(img, forKey: key)
+        return img
+    }
+
+    func hasTransparentBackground(url: URL, version: Int) -> Bool {
+        let key = "\(url.path)-\(version)"
+        lock.lock()
+        if let cached = transparencyCache[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let result = detectTransparency(url: url)
+        lock.lock()
+        transparencyCache[key] = result
+        lock.unlock()
+        return result
+    }
+
+    private func detectTransparency(url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return false
+        }
+        switch cgImage.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return false
+        default:
+            break
+        }
+
+        // Sample into a tiny 16x16 RGBA buffer and check if any corner pixel is transparent
+        let side = 16
+        var pixels = [UInt8](repeating: 255, count: side * side * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return false
+        }
+        ctx.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        let corners = [
+            0,
+            side - 1,
+            (side - 1) * side,
+            side * side - 1
+        ]
+        for idx in corners {
+            let alpha = pixels[idx * 4 + 3]
+            if alpha < 245 {
+                return true
+            }
+        }
+        return false
     }
 }
