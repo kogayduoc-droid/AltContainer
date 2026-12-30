@@ -164,7 +164,10 @@ struct LCSpringBoardView: View {
         case "installIPA": choosingIPA = true
         case "sources": activeSheet = .sources
         case "tweaks": activeSheet = .tweaks
-        case "settings": activeSheet = .settings
+        case "settings":
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                page = -1
+            }
         case "launchApp":
             if let key = info["appKey"] as? String, let app = apps.first(where: { appKey($0) == key }) {
                 handleAppTap(app)
@@ -179,6 +182,7 @@ struct LCSpringBoardView: View {
     @State private var spotlightShow = false
     @State private var searchText = ""
     @State private var activeSheet: ActiveSheet?
+    @State private var activeGlassMenu: LCPresentedGlassMenu? = nil
 
     // Brand-new iOS 18 2D free-placement grid store (apps, folders, widgets & GIFs)
     @ObservedObject private var gridStore = LCHomeGridStore.shared
@@ -362,22 +366,30 @@ struct LCSpringBoardView: View {
 
                 if isLandscape {
                     HStack(spacing: 0) {
-                        if page < homePageCount {
+                        if page >= 0 && page < homePageCount {
                             leftLandscapeDock
                                 .transition(.move(edge: .leading).combined(with: .opacity))
                         }
 
                         TabView(selection: $page) {
-                            ForEach(0..<pageCount, id: \.self) { index in
-                                Group {
-                                    if index < homePageCount {
-                                        homeGridPage(pageIndex: index)
-                                    } else {
-                                        appLibraryPage
+                            LCSpringBoardSettingsPage(
+                                isDark: isDark,
+                                accentColor: accentColor,
+                                onReturnHome: {
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                        page = 0
                                     }
                                 }
-                                .tag(index)
+                            )
+                            .tag(-1)
+
+                            ForEach(0..<homePageCount, id: \.self) { index in
+                                homeGridPage(pageIndex: index)
+                                    .tag(index)
                             }
+
+                            appLibraryPage
+                                .tag(homePageCount)
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
                     }
@@ -385,23 +397,31 @@ struct LCSpringBoardView: View {
                 } else {
                     ZStack(alignment: .bottom) {
                         TabView(selection: $page) {
-                            ForEach(0..<pageCount, id: \.self) { index in
-                                Group {
-                                    if index < homePageCount {
-                                        homeGridPage(pageIndex: index)
-                                    } else {
-                                        appLibraryPage
+                            LCSpringBoardSettingsPage(
+                                isDark: isDark,
+                                accentColor: accentColor,
+                                onReturnHome: {
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                        page = 0
                                     }
                                 }
-                                .tag(index)
+                            )
+                            .tag(-1)
+
+                            ForEach(0..<homePageCount, id: \.self) { index in
+                                homeGridPage(pageIndex: index)
+                                    .tag(index)
                             }
+
+                            appLibraryPage
+                                .tag(homePageCount)
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
 
                         bottomArea
-                            .opacity(page < homePageCount ? 1 : 0)
-                            .offset(y: page < homePageCount ? 0 : 28)
-                            .allowsHitTesting(page < homePageCount)
+                            .opacity(page >= 0 && page < homePageCount ? 1 : 0)
+                            .offset(y: page >= 0 && page < homePageCount ? 0 : 28)
+                            .allowsHitTesting(page >= 0 && page < homePageCount)
                             .animation(.easeOut(duration: 0.22), value: page)
                     }
                 }
@@ -434,6 +454,13 @@ struct LCSpringBoardView: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(90)
+            }
+
+            if let glassMenu = activeGlassMenu {
+                LCLiquidGlassMenuOverlay(menu: glassMenu) {
+                    activeGlassMenu = nil
+                }
+                .zIndex(95)
             }
         }
         .onAppear {
@@ -530,9 +557,21 @@ struct LCSpringBoardView: View {
         } message: {
             Text("lc.appList.installReplaceTip".loc)
         }
-        .onChange(of: pageCount) { newCount in
-            if page >= newCount {
-                page = max(0, newCount - 1)
+        .onChange(of: pageCount) { _ in
+            if page > homePageCount {
+                page = homePageCount
+            }
+        }
+        .onChange(of: page) { newPage in
+            if newPage < 0 || newPage >= homePageCount {
+                if isEditing {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        isEditing = false
+                    }
+                }
+            }
+            if activeGlassMenu != nil {
+                activeGlassMenu = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .lcQuickBarAction)) { notification in
@@ -540,6 +579,7 @@ struct LCSpringBoardView: View {
         }
         .onChange(of: isEditing) { editing in
             if editing {
+                activeGlassMenu = nil
                 withAnimation(.easeInOut(duration: 0.14).repeatForever(autoreverses: true)) {
                     jigglePhase = true
                 }
@@ -560,7 +600,9 @@ struct LCSpringBoardView: View {
                     activeSheet = .tweaks
                 }
             case .settings:
-                activeSheet = .settings
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                    page = -1
+                }
             case .apps:
                 break
             }
@@ -605,13 +647,14 @@ struct LCSpringBoardView: View {
         .equatable()
     }
 
-    // MARK: - Top Bar (iPhone Edit Mode: + Widget & Done, plus Install Progress)
+    // MARK: - Top Bar (iOS 18 Edit Mode: + Widget, Customize Interface & Done, plus Install Progress)
 
     @ViewBuilder
     private var topBar: some View {
-        if isEditing || installProgressVisible {
-            HStack(spacing: 12) {
-                if isEditing {
+        let showEditControls = isEditing && page >= 0 && page < homePageCount
+        if showEditControls || installProgressVisible {
+            HStack(spacing: 8) {
+                if showEditControls {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         activeSheet = .widgetGallery
@@ -623,7 +666,28 @@ struct LCSpringBoardView: View {
                                 .font(.system(size: 13, weight: .semibold))
                         }
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 13)
+                        .frame(height: 32)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        activeSheet = .customize
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "paintbrush.pointed.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(lcUI("customize"))
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+                        .padding(.horizontal, 13)
                         .frame(height: 32)
                         .background(.ultraThinMaterial, in: Capsule())
                         .overlay {
@@ -810,7 +874,7 @@ struct LCSpringBoardView: View {
                     )
                 }
             }
-            .background(LCPageScrollLockView(isLocked: draggingItemId != nil))
+            .background(LCPageScrollLockView(isLocked: draggingItemId != nil || activeGlassMenu != nil))
             .coordinateSpace(name: coordSpace)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1045,74 +1109,28 @@ struct LCSpringBoardView: View {
 
     @ViewBuilder
     private func homeWidget(_ w: LCWidgetItem, placement: LCHomePlacement, jiggleAngle angle: Double, exactHeight: CGFloat) -> some View {
-        LCHomeWidgetView(
-            item: w,
+        LCTileInteractiveWrapper(
             isEditing: isEditing,
-            jiggleAngle: angle,
-            exactHeight: exactHeight,
-            onRemove: {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    widgetStore.removeWidget(id: w.id)
-                }
-            }
-        )
-        .lcContextMenu(enabled: !isEditing) {
-            if w.kind == .media {
-                Button {
+            onTap: {
+                if w.kind == .media && w.mediaFile.isEmpty {
                     LCWidgetMediaPickerPresenter.shared.presentPicker(for: w.id)
-                } label: {
-                    Label(lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled")
                 }
-                Button {
-                    activeSheet = .adjustWidgetMedia(w.id)
-                } label: {
-                    Label(lcUI("widget_adjust_media"), systemImage: "crop")
-                }
+            },
+            onLongPress: { rect in
+                presentWidgetGlassMenu(w, placement: placement, exactHeight: exactHeight, rect: rect)
             }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    isEditing = true
+        ) {
+            LCHomeWidgetView(
+                item: w,
+                isEditing: isEditing,
+                jiggleAngle: angle,
+                exactHeight: exactHeight,
+                onRemove: {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                        widgetStore.removeWidget(id: w.id)
+                    }
                 }
-            } label: {
-                Label(lcUI("edit_home_screen"), systemImage: "square.grid.2x2")
-            }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    gridStore.move(
-                        id: placement.id,
-                        toPage: placement.page,
-                        col: placement.col,
-                        row: max(0, placement.row - 1),
-                        cols: columnCount,
-                        rows: gridRowCount,
-                        persist: true
-                    )
-                }
-            } label: {
-                Label(lcUI("move_up"), systemImage: "arrow.up")
-            }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    gridStore.move(
-                        id: placement.id,
-                        toPage: placement.page,
-                        col: placement.col,
-                        row: min(max(0, gridRowCount - placement.rowSpan), placement.row + 1),
-                        cols: columnCount,
-                        rows: gridRowCount,
-                        persist: true
-                    )
-                }
-            } label: {
-                Label(lcUI("move_down"), systemImage: "arrow.down")
-            }
-            Button(role: .destructive) {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    widgetStore.removeWidget(id: w.id)
-                }
-            } label: {
-                Label("lc.common.delete".loc, systemImage: "trash")
-            }
+            )
         }
     }
 
@@ -1193,10 +1211,18 @@ struct LCSpringBoardView: View {
     @ViewBuilder
     private func libraryFolderCell(_ folderApps: [LCAppModel], index: Int, size: CGFloat) -> some View {
         if index < folderApps.count {
-            styledAppIcon(folderApps[index], size: size)
-                .onTapGesture {
-                    handleAppTap(folderApps[index])
+            let app = folderApps[index]
+            LCTileInteractiveWrapper(
+                isEditing: false,
+                onTap: {
+                    handleAppTap(app)
+                },
+                onLongPress: { rect in
+                    presentAppGlassMenu(for: app, iconSize: size, rect: rect, isDock: false)
                 }
+            ) {
+                styledAppIcon(app, size: size)
+            }
         } else {
             RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
                 .fill(Color.white.opacity(0.06))
@@ -1436,98 +1462,86 @@ struct LCSpringBoardView: View {
         showingFolderRename = true
     }
 
+    private func folderIconContent(_ folder: LCFolderItem, members: [LCAppModel], size: CGFloat) -> some View {
+        let radius = size * 0.225
+        let cellGap: CGFloat = 4
+        let cell: CGFloat = max(18, floor((size - 12 - cellGap) / 2))
+        return VStack(spacing: cellGap) {
+            HStack(spacing: cellGap) {
+                folderMiniCell(members, index: 0, size: cell)
+                folderMiniCell(members, index: 1, size: cell)
+            }
+            HStack(spacing: cellGap) {
+                folderMiniCell(members, index: 2, size: cell)
+                folderMiniCell(members, index: 3, size: cell)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.36), radius: 10, y: 5)
+    }
+
     /// Home folder tile: 2×2 mini icons in one Home Screen slot, created by
     /// stacking apps (drag one app and hold it over another, or over this folder).
-    /// Tap opens the folder overlay; rename/delete live in its header / context menu.
+    /// Tap opens the folder overlay; long-press opens the Liquid Glass pop-up menu.
     private func folderTile(_ folder: LCFolderItem, index: Int) -> some View {
         let jiggleAngle: Double = isEditing ? (index.isMultiple(of: 2) ? (jigglePhase ? 1.4 : -1.3) : (jigglePhase ? -1.4 : 1.3)) : 0
-        let radius = iconDimension * 0.225
         let members = folderStore.resolvedApps(in: folder, from: apps)
-        let cellGap: CGFloat = 4
-        let cell: CGFloat = max(18, floor((iconDimension - 12 - cellGap) / 2))
 
-        return VStack(spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                VStack(spacing: cellGap) {
-                    HStack(spacing: cellGap) {
-                        folderMiniCell(members, index: 0, size: cell)
-                        folderMiniCell(members, index: 1, size: cell)
-                    }
-                    HStack(spacing: cellGap) {
-                        folderMiniCell(members, index: 2, size: cell)
-                        folderMiniCell(members, index: 3, size: cell)
-                    }
-                }
-                .frame(width: iconDimension, height: iconDimension)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
-                }
-                .shadow(color: .black.opacity(0.36), radius: 10, y: 5)
-            }
-            .overlay(alignment: .topLeading) {
-                if isEditing {
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            folderStore.deleteFolder(id: folder.id)
-                        }
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.black.opacity(0.85))
-                            .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.92), in: Circle())
-                            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(lcUI("delete_folder")))
-                    .offset(x: -7, y: -7)
-                }
-            }
-            .padding(.top, 4)
-
-            if !largeIcons {
-                Text(folder.name)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                    .lineLimit(1)
-                    .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 3, y: 1)
-            }
-        }
-        .frame(width: iconDimension + 16)
-        .rotationEffect(.degrees(jiggleAngle))
-        .contentShape(Rectangle())
-        .lcContextMenu(enabled: !isEditing) {
-            Button {
-                startRenameFolder(folder)
-            } label: {
-                Label(lcUI("rename_folder"), systemImage: "pencil")
-            }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    isEditing = true
-                }
-            } label: {
-                Label(lcUI("edit_home_screen"), systemImage: "square.grid.2x2")
-            }
-            Button(role: .destructive) {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    folderStore.deleteFolder(id: folder.id)
-                }
-            } label: {
-                Label(lcUI("delete_folder"), systemImage: "trash")
-            }
-        }
-        .onTapGesture {
-            guard draggingItemId == nil else { return }
-            if !isEditing {
+        return LCTileInteractiveWrapper(
+            isEditing: isEditing,
+            onTap: {
+                guard draggingItemId == nil, !isEditing else { return }
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
                     expandedFolderId = folder.id
                     expandedLibraryTitle = folder.name
                     expandedLibraryApps = members
                 }
+            },
+            onLongPress: { rect in
+                presentFolderGlassMenu(folder, members: members, rect: rect)
             }
+        ) {
+            VStack(spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    folderIconContent(folder, members: members, size: iconDimension)
+                }
+                .overlay(alignment: .topLeading) {
+                    if isEditing {
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                folderStore.deleteFolder(id: folder.id)
+                            }
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.black.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Color.white.opacity(0.92), in: Circle())
+                                .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(lcUI("delete_folder")))
+                        .offset(x: -7, y: -7)
+                    }
+                }
+                .padding(.top, 4)
+
+                if !largeIcons {
+                    Text(folder.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+                        .lineLimit(1)
+                        .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 3, y: 1)
+                }
+            }
+            .frame(width: iconDimension + 16)
+            .rotationEffect(.degrees(jiggleAngle))
+            .contentShape(Rectangle())
         }
     }
 
@@ -1544,164 +1558,279 @@ struct LCSpringBoardView: View {
 
     private func appTile(_ model: LCAppModel, index: Int, enableContextMenu: Bool = true) -> some View {
         let jiggleAngle: Double = isEditing ? (index.isMultiple(of: 2) ? (jigglePhase ? 1.4 : -1.3) : (jigglePhase ? -1.4 : 1.3)) : 0
-        let radius = iconDimension * 0.225
 
-        return VStack(spacing: largeIcons ? 0 : 6) {
-            ZStack(alignment: .topTrailing) {
-                styledAppIcon(model, size: iconDimension, applyShadow: false)
-                    .lcContextMenuPreview(enabled: enableContextMenu && !isEditing, cornerRadius: radius)
-                    .lcContextMenu(enabled: enableContextMenu && !isEditing) {
+        return LCTileInteractiveWrapper(
+            isEditing: isEditing || !enableContextMenu,
+            onTap: {
+                guard draggingItemId == nil, !isEditing else { return }
+                handleAppTap(model)
+            },
+            onLongPress: { rect in
+                presentAppGlassMenu(for: model, iconSize: iconDimension, rect: rect, isDock: false)
+            }
+        ) {
+            VStack(spacing: largeIcons ? 0 : 6) {
+                ZStack(alignment: .topTrailing) {
+                    styledAppIcon(model, size: iconDimension, applyShadow: false)
+                        .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
+
+                    if !isEditing && model.uiContainers.count > 1 {
+                        Text("\(model.uiContainers.count)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Color(red: 1, green: 59/255, blue: 48/255), in: Capsule())
+                            .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                            .offset(x: 5, y: -5)
+                    } else if !isEditing && (model.appInfo.isLocked || model.uiIsJITNeeded || model.uiIs32bit) {
+                        iconStatusBadge(model)
+                            .offset(x: 5, y: -5)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if isEditing {
                         Button {
-                            handleAppTap(model, skipContainerPicker: true)
-                        } label: {
-                            Label("lc.appBanner.run".loc, systemImage: "play.fill")
-                        }
-                        if #available(iOS 16.1, *) {
-                            Button {
-                                performLaunch(model, multitaskOverride: true)
-                            } label: {
-                                Label("lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle")
-                            }
-                        }
-                        Button {
-                            activeSheet = .appSettings(model)
-                        } label: {
-                            Label("lc.tabView.settings".loc, systemImage: "gearshape")
-                        }
-                        Button {
-                            openDataFolder(model)
-                        } label: {
-                            Label("lc.appBanner.openDataFolder".loc, systemImage: "folder")
-                        }
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                isEditing = true
-                            }
-                        } label: {
-                            Label(lcUI("edit_home_screen"), systemImage: "square.grid.2x2")
-                        }
-                        Button {
-                            LCCustomAppIconPickerPresenter.shared.presentPicker(for: appKey(model))
-                        } label: {
-                            Label("Đổi icon (Ảnh / GIF / Video)", systemImage: "photo.on.rectangle.angled")
-                        }
-                        if customIconManager.entry(for: appKey(model)) != nil {
-                            Button(role: .destructive) {
-                                customIconManager.removeCustomIcon(for: appKey(model))
-                            } label: {
-                                Label("Khôi phục icon gốc", systemImage: "arrow.counterclockwise")
-                            }
-                        }
-                        // Dock (Hotbar): pin/unpin this app (max 4 apps, like iOS).
-                        if dockStore.contains(model, in: apps) {
-                            Button(role: .destructive) {
-                                dockStore.remove(model, from: apps)
-                            } label: {
-                                Label(lcUI("remove_from_dock"), systemImage: "minus.rectangle")
-                            }
-                        } else {
-                            Button {
-                                if dockStore.dockApps(from: apps).count >= LCDockStore.maxDockApps {
-                                    showToast(lcUI("dock_full"))
-                                } else {
-                                    dockStore.add(model, from: apps)
-                                }
-                            } label: {
-                                Label(lcUI("add_to_dock"), systemImage: "plus.rectangle.on.rectangle")
-                            }
-                        }
-                        // Bookmarks: pin this app in the left quick bar for one-tap launch.
-                        if bookmarkStore.contains(model) {
-                            Button {
-                                bookmarkStore.toggle(model)
-                            } label: {
-                                Label(lcUI("remove_bookmark"), systemImage: "bookmark.slash")
-                            }
-                        } else {
-                            Button {
-                                bookmarkStore.toggle(model)
-                            } label: {
-                                Label(lcUI("bookmark_app"), systemImage: "bookmark")
-                            }
-                        }
-                        // Home folders are created by stacking apps (drag + hold); here we only offer leaving a folder.
-                        if let containingFolder = folderStore.folder(containing: appKey(model)) {
-                            Button(role: .destructive) {
-                                folderStore.removeApp(key: appKey(model))
-                                if expandedFolderId == containingFolder.id {
-                                    if let updated = folderStore.folder(id: containingFolder.id) {
-                                        expandedLibraryApps = folderStore.resolvedApps(in: updated, from: apps)
-                                        expandedLibraryTitle = updated.name
-                                    } else {
-                                        expandedFolderId = nil
-                                        expandedLibraryTitle = nil
-                                        expandedLibraryApps = []
-                                    }
-                                }
-                            } label: {
-                                Label(lcUI("remove_from_folder"), systemImage: "folder.badge.minus")
-                            }
-                        }
-                        Divider()
-                        Button(role: .destructive) {
                             Task { await lcUninstallApp(model) }
                         } label: {
-                            Label("lc.appBanner.uninstall".loc, systemImage: "trash")
+                            Image(systemName: "minus")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.black.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Color.white.opacity(0.92), in: Circle())
+                                .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: -7, y: -7)
+                    }
+                }
+                .padding(.top, 4)
+
+                if !largeIcons {
+                    Text(model.appInfo.displayName() ?? model.displayName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
+                        .lineLimit(1)
+                        .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 3, y: 1)
+                }
+            }
+            .frame(width: iconDimension + 16)
+            .rotationEffect(.degrees(jiggleAngle))
+            .contentShape(Rectangle())
+        }
+        .onTapGesture {
+            guard isEditing, draggingItemId == nil else { return }
+            activeSheet = .appSettings(model)
+        }
+    }
+
+    // MARK: - Liquid Glass Pop-up Menu Presenters
+
+    private func presentAppGlassMenu(for model: LCAppModel, iconSize: CGFloat, rect: CGRect, isDock: Bool) {
+        var actions: [LCGlassMenuAction] = []
+
+        actions.append(LCGlassMenuAction(title: "lc.appBanner.run".loc, systemImage: "play.fill") {
+            handleAppTap(model, skipContainerPicker: true)
+        })
+
+        if #available(iOS 16.1, *) {
+            actions.append(LCGlassMenuAction(title: "lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle") {
+                performLaunch(model, multitaskOverride: true)
+            })
+        }
+
+        actions.append(LCGlassMenuAction(title: "lc.tabView.settings".loc, systemImage: "gearshape") {
+            activeSheet = .appSettings(model)
+        })
+
+        if isDock {
+            if isLandscape {
+                actions.append(LCGlassMenuAction(title: lcUI("dock_move_up"), systemImage: "chevron.up") {
+                    dockStore.move(model, from: apps, by: -1)
+                })
+                actions.append(LCGlassMenuAction(title: lcUI("dock_move_down"), systemImage: "chevron.down") {
+                    dockStore.move(model, from: apps, by: 1)
+                })
+            } else {
+                actions.append(LCGlassMenuAction(title: lcUI("dock_move_left"), systemImage: "chevron.left") {
+                    dockStore.move(model, from: apps, by: -1)
+                })
+                actions.append(LCGlassMenuAction(title: lcUI("dock_move_right"), systemImage: "chevron.right") {
+                    dockStore.move(model, from: apps, by: 1)
+                })
+            }
+            actions.append(LCGlassMenuAction(title: lcUI("remove_from_dock"), systemImage: "minus.rectangle", isDestructive: true, isSeparatorBefore: true) {
+                dockStore.remove(model, from: apps)
+            })
+        } else {
+            actions.append(LCGlassMenuAction(title: "lc.appBanner.openDataFolder".loc, systemImage: "folder") {
+                openDataFolder(model)
+            })
+            actions.append(LCGlassMenuAction(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                    isEditing = true
+                }
+            })
+            actions.append(LCGlassMenuAction(title: lcUI("change_icon"), systemImage: "photo.on.rectangle.angled") {
+                LCCustomAppIconPickerPresenter.shared.presentPicker(for: appKey(model))
+            })
+            if customIconManager.entry(for: appKey(model)) != nil {
+                actions.append(LCGlassMenuAction(title: lcUI("restore_icon"), systemImage: "arrow.counterclockwise", isDestructive: true) {
+                    customIconManager.removeCustomIcon(for: appKey(model))
+                })
+            }
+            if dockStore.contains(model, in: apps) {
+                actions.append(LCGlassMenuAction(title: lcUI("remove_from_dock"), systemImage: "minus.rectangle", isDestructive: true) {
+                    dockStore.remove(model, from: apps)
+                })
+            } else {
+                actions.append(LCGlassMenuAction(title: lcUI("add_to_dock"), systemImage: "plus.rectangle.on.rectangle") {
+                    if dockStore.dockApps(from: apps).count >= LCDockStore.maxDockApps {
+                        showToast(lcUI("dock_full"))
+                    } else {
+                        dockStore.add(model, from: apps)
+                    }
+                })
+            }
+            if bookmarkStore.contains(model) {
+                actions.append(LCGlassMenuAction(title: lcUI("remove_bookmark"), systemImage: "bookmark.slash") {
+                    bookmarkStore.toggle(model)
+                })
+            } else {
+                actions.append(LCGlassMenuAction(title: lcUI("bookmark_app"), systemImage: "bookmark") {
+                    bookmarkStore.toggle(model)
+                })
+            }
+            if let containingFolder = folderStore.folder(containing: appKey(model)) {
+                actions.append(LCGlassMenuAction(title: lcUI("remove_from_folder"), systemImage: "folder.badge.minus", isDestructive: true) {
+                    folderStore.removeApp(key: appKey(model))
+                    if expandedFolderId == containingFolder.id {
+                        if let updated = folderStore.folder(id: containingFolder.id) {
+                            expandedLibraryApps = folderStore.resolvedApps(in: updated, from: apps)
+                            expandedLibraryTitle = updated.name
+                        } else {
+                            expandedFolderId = nil
+                            expandedLibraryTitle = nil
+                            expandedLibraryApps = []
                         }
                     }
-                    .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
+                })
+            }
+            actions.append(LCGlassMenuAction(title: "lc.appBanner.uninstall".loc, systemImage: "trash", isDestructive: true, isSeparatorBefore: true) {
+                Task { await lcUninstallApp(model) }
+            })
+        }
 
-                if !isEditing && model.uiContainers.count > 1 {
-                    Text("\(model.uiContainers.count)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(Color(red: 1, green: 59/255, blue: 48/255), in: Capsule())
-                        .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
-                        .offset(x: 5, y: -5)
-                } else if !isEditing && (model.appInfo.isLocked || model.uiIsJITNeeded || model.uiIs32bit) {
-                    iconStatusBadge(model)
-                        .offset(x: 5, y: -5)
+        let preview = AnyView(
+            styledAppIcon(model, size: iconSize, applyShadow: true)
+        )
+
+        activeGlassMenu = LCPresentedGlassMenu(
+            id: "app-\(appKey(model))-\(isDock ? "dock" : "grid")",
+            sourceRect: rect,
+            cornerRadius: iconSize * 0.225,
+            isWidget: false,
+            preview: preview,
+            actions: actions
+        )
+    }
+
+    private func presentFolderGlassMenu(_ folder: LCFolderItem, members: [LCAppModel], rect: CGRect) {
+        let actions: [LCGlassMenuAction] = [
+            LCGlassMenuAction(title: lcUI("rename_folder"), systemImage: "pencil") {
+                startRenameFolder(folder)
+            },
+            LCGlassMenuAction(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                    isEditing = true
+                }
+            },
+            LCGlassMenuAction(title: lcUI("delete_folder"), systemImage: "trash", isDestructive: true, isSeparatorBefore: true) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                    folderStore.deleteFolder(id: folder.id)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if isEditing {
-                    Button {
-                        Task { await lcUninstallApp(model) }
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.black.opacity(0.85))
-                            .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.92), in: Circle())
-                            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x: -7, y: -7)
-                }
-            }
-            .padding(.top, 4)
+        ]
 
-            if !largeIcons {
-                Text(model.appInfo.displayName() ?? model.displayName)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
-                    .lineLimit(1)
-                    .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 3, y: 1)
-            }
+        let preview = AnyView(
+            folderIconContent(folder, members: members, size: iconDimension)
+        )
+
+        activeGlassMenu = LCPresentedGlassMenu(
+            id: "folder-\(folder.id)",
+            sourceRect: rect,
+            cornerRadius: iconDimension * 0.225,
+            isWidget: false,
+            preview: preview,
+            actions: actions
+        )
+    }
+
+    private func presentWidgetGlassMenu(_ w: LCWidgetItem, placement: LCHomePlacement, exactHeight: CGFloat, rect: CGRect) {
+        var actions: [LCGlassMenuAction] = []
+        if w.kind == .media {
+            actions.append(LCGlassMenuAction(title: lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled") {
+                LCWidgetMediaPickerPresenter.shared.presentPicker(for: w.id)
+            })
+            actions.append(LCGlassMenuAction(title: lcUI("widget_adjust_media"), systemImage: "crop") {
+                activeSheet = .adjustWidgetMedia(w.id)
+            })
         }
-        .frame(width: iconDimension + 16)
-        .rotationEffect(.degrees(jiggleAngle))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard draggingItemId == nil else { return }
-            if isEditing {
-                activeSheet = .appSettings(model)
-            } else {
-                handleAppTap(model)
+        actions.append(LCGlassMenuAction(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                isEditing = true
             }
-        }
+        })
+        actions.append(LCGlassMenuAction(title: lcUI("move_up"), systemImage: "arrow.up") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                gridStore.move(
+                    id: placement.id,
+                    toPage: placement.page,
+                    col: placement.col,
+                    row: max(0, placement.row - 1),
+                    cols: columnCount,
+                    rows: gridRowCount,
+                    persist: true
+                )
+            }
+        })
+        actions.append(LCGlassMenuAction(title: lcUI("move_down"), systemImage: "arrow.down") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                gridStore.move(
+                    id: placement.id,
+                    toPage: placement.page,
+                    col: placement.col,
+                    row: min(max(0, gridRowCount - placement.rowSpan), placement.row + 1),
+                    cols: columnCount,
+                    rows: gridRowCount,
+                    persist: true
+                )
+            }
+        })
+        actions.append(LCGlassMenuAction(title: "lc.common.delete".loc, systemImage: "trash", isDestructive: true, isSeparatorBefore: true) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                widgetStore.removeWidget(id: w.id)
+            }
+        })
+
+        let preview = AnyView(
+            LCHomeWidgetView(
+                item: w,
+                isEditing: false,
+                jiggleAngle: 0,
+                exactHeight: exactHeight,
+                onRemove: {}
+            )
+        )
+
+        activeGlassMenu = LCPresentedGlassMenu(
+            id: "widget-\(w.id)",
+            sourceRect: rect,
+            cornerRadius: 24,
+            isWidget: true,
+            preview: preview,
+            actions: actions
+        )
     }
 
     @ViewBuilder
@@ -1802,8 +1931,17 @@ struct LCSpringBoardView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                } else if pageCount > 1 {
+                } else {
                     HStack(spacing: 7) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(page == -1
+                                             ? (useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : Color.white)
+                                             : (useDarkLabels ? Color.black.opacity(0.28) : Color.white.opacity(0.40)))
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { page = -1 }
+                            }
+
                         ForEach(0..<pageCount, id: \.self) { index in
                             Circle()
                                 .fill(index == page
@@ -1828,23 +1966,16 @@ struct LCSpringBoardView: View {
 
     /// One Dock (Hotbar) app button, shared by the portrait bottom Dock and the landscape left Dock.
     private func dockAppButton(_ app: LCAppModel, size dockIconSize: CGFloat) -> some View {
-        Button {
-            handleAppTap(app)
-        } label: {
-            styledAppIcon(app, size: dockIconSize)
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button { handleAppTap(app, skipContainerPicker: true) } label: { Label("lc.appBanner.run".loc, systemImage: "play.fill") }
-            Button { activeSheet = .appSettings(app) } label: { Label("lc.tabView.settings".loc, systemImage: "gearshape") }
-            if isLandscape {
-                Button { dockStore.move(app, from: apps, by: -1) } label: { Label(lcUI("dock_move_up"), systemImage: "chevron.up") }
-                Button { dockStore.move(app, from: apps, by: 1) } label: { Label(lcUI("dock_move_down"), systemImage: "chevron.down") }
-            } else {
-                Button { dockStore.move(app, from: apps, by: -1) } label: { Label(lcUI("dock_move_left"), systemImage: "chevron.left") }
-                Button { dockStore.move(app, from: apps, by: 1) } label: { Label(lcUI("dock_move_right"), systemImage: "chevron.right") }
+        LCTileInteractiveWrapper(
+            isEditing: false,
+            onTap: {
+                handleAppTap(app)
+            },
+            onLongPress: { rect in
+                presentAppGlassMenu(for: app, iconSize: dockIconSize, rect: rect, isDock: true)
             }
-            Button(role: .destructive) { dockStore.remove(app, from: apps) } label: { Label(lcUI("remove_from_dock"), systemImage: "minus.rectangle") }
+        ) {
+            styledAppIcon(app, size: dockIconSize)
         }
     }
 
@@ -2036,7 +2167,10 @@ struct LCSpringBoardView: View {
             }
         case .customize:
             LCiOS18CustomizeSheet(onOpenFullSettings: {
-                activeSheet = .settings
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                    isEditing = false
+                    page = -1
+                }
             })
         case .widgetGallery:
             LCWidgetGallerySheet()
@@ -2403,17 +2537,9 @@ struct LCiOS18CustomizeSheet: View {
     var onOpenFullSettings: () -> Void
 
     var body: some View {
-        NavigationView {
+        let base = NavigationView {
             LCInterfaceSettingsView()
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(lcUI("all_settings")) {
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                onOpenFullSettings()
-                            }
-                        }
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(lcUI("done")) {
                             dismiss()
@@ -2423,6 +2549,14 @@ struct LCiOS18CustomizeSheet: View {
                 }
         }
         .navigationViewStyle(.stack)
+
+        if #available(iOS 16.0, *) {
+            base
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        } else {
+            base
+        }
     }
 }
 

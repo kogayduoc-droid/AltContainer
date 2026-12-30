@@ -343,20 +343,57 @@ enum LCHostOrientationLock {
         }
     }
 
+    enum PopupEdge: String {
+        case left
+        case right
+        case top
+        case bottom
+    }
+
     private func calculateSideBarFrame() -> CGRect {
         let bounds = keyWindow?.bounds ?? UIScreen.main.bounds
-        // Back on the right edge (like before): the pill keeps its
-        // vertically dragged position (persisted), defaulting to mid-edge.
         let centerY = storedDockCenterY(in: bounds) ?? defaultDockCenter(in: bounds).y
         return frameForCenterY(centerY, in: bounds)
     }
 
-    // MARK: - Movable dock position (vertical only, along the right edge)
+    // MARK: - Movable dock position (free 2D drag, snaps to any of the 4 edges like iOS AssistiveTouch)
 
     private func storedDockCenterY(in bounds: CGRect) -> CGFloat? {
         let defaults = LCUtils.appGroupUserDefault
         guard defaults.bool(forKey: "LCMultitaskDockCustomCenter") else { return nil }
         return CGFloat(defaults.double(forKey: "LCMultitaskDockCenterY")) * bounds.height
+    }
+
+    private func storedDockCenterX(in bounds: CGRect) -> CGFloat? {
+        let defaults = LCUtils.appGroupUserDefault
+        guard defaults.bool(forKey: "LCMultitaskDockCustomCenter"),
+              defaults.object(forKey: "LCMultitaskDockCenterX") != nil else { return nil }
+        return CGFloat(defaults.double(forKey: "LCMultitaskDockCenterX")) * bounds.width
+    }
+
+    var popupEdge: PopupEdge {
+        let defaults = LCUtils.appGroupUserDefault
+        if let raw = defaults.string(forKey: "LCMultitaskDockEdge"),
+           let edge = PopupEdge(rawValue: raw) {
+            return edge
+        }
+        if defaults.object(forKey: "LCMultitaskDockOnRight") != nil {
+            return defaults.bool(forKey: "LCMultitaskDockOnRight") ? .right : .left
+        }
+        return .right
+    }
+
+    private func popupSafeBounds(in bounds: CGRect) -> CGRect {
+        let left = max(safeAreaInsets.left, 6)
+        let right = max(safeAreaInsets.right, 6)
+        let top = max(safeAreaInsets.top + 6, 18)
+        let bottom = max(safeAreaInsets.bottom + 6, 18)
+        return CGRect(
+            x: left,
+            y: top,
+            width: max(44, bounds.width - left - right),
+            height: max(44, bounds.height - top - bottom)
+        )
     }
 
     private func defaultDockCenter(in bounds: CGRect) -> CGPoint {
@@ -381,9 +418,7 @@ enum LCHostOrientationLock {
     }
 
     var isPopupOnRightEdge: Bool {
-        let defaults = LCUtils.appGroupUserDefault
-        if defaults.object(forKey: "LCMultitaskDockOnRight") == nil { return true }
-        return defaults.bool(forKey: "LCMultitaskDockOnRight")
+        popupEdge == .right
     }
 
     func setClassicDockSide(onRight: Bool) {
@@ -391,13 +426,11 @@ enum LCHostOrientationLock {
         updateDockFrame(animated: true)
     }
 
-    /// Frame along the edge, vertically centred on `centerY`
-    /// (the pill's stored/dragged position) and clamped on screen.
+    /// Frame snapped to whichever edge the dock rests on (Left, Right, Top, or Bottom for
+    /// floating pop-up; Left/Right for Classic original dock), clamped inside safe area.
     private func frameForCenterY(_ centerY: CGFloat, in bounds: CGRect) -> CGRect {
         let safeRight = safeAreaInsets.right
         let safeLeft = safeAreaInsets.left
-        let safeTop = max(safeAreaInsets.top + 8, 20)
-        let safeBottom = max(safeAreaInsets.bottom + 8, 20)
         if isClassicOriginalDock {
             let w: CGFloat = 58
             let h: CGFloat = isCollapsed
@@ -414,33 +447,53 @@ enum LCHostOrientationLock {
             let y = min(max(centerY - h / 2, 20), max(20, bounds.height - h - 20))
             return CGRect(x: x, y: y, width: w, height: h)
         }
-        let onRight = isPopupOnRightEdge
+
+        let safe = popupSafeBounds(in: bounds)
+        let edge = popupEdge
+        let centerX = storedDockCenterX(in: bounds) ?? bounds.midX
+
         if isCollapsed {
-            // Sleek always-visible 44x44 floating pop-up button snapped flush to the left or right edge (iOS AssistiveTouch style).
-            let size = CGSize(width: 44, height: 44)
-            let edgeMargin: CGFloat = 6
-            let x: CGFloat = onRight
-                ? (bounds.width - max(safeRight, edgeMargin) - size.width)
-                : max(safeLeft, edgeMargin)
-            let y = min(max(centerY - size.height / 2, safeTop), max(safeTop, bounds.height - size.height - safeBottom))
-            return CGRect(x: x, y: y, width: size.width, height: size.height)
+            // Sleek always-visible 44x44 floating pop-up button snapped flush to any of the 4 screen edges (iOS AssistiveTouch style).
+            let w: CGFloat = 44
+            let h: CGFloat = 44
+            let clampedX = min(max(centerX - w / 2, safe.minX), max(safe.minX, safe.maxX - w))
+            let clampedY = min(max(centerY - h / 2, safe.minY), max(safe.minY, safe.maxY - h))
+            switch edge {
+            case .left:
+                return CGRect(x: safe.minX, y: clampedY, width: w, height: h)
+            case .right:
+                return CGRect(x: safe.maxX - w, y: clampedY, width: w, height: h)
+            case .top:
+                return CGRect(x: clampedX, y: safe.minY, width: w, height: h)
+            case .bottom:
+                return CGRect(x: clampedX, y: safe.maxY - h, width: w, height: h)
+            }
         }
+
         let drawerHeight: CGFloat
         if dockPanelMode == .actions && !isActionsBookmarksExpanded {
-            // Full height for Tools panel (segment pill + 4 tool icons + gear + grip) so neither end clips
-            drawerHeight = min(376, bounds.height * 0.90)
+            // Tight height for Tools panel (segment pill + 4 tool icons + close chevron, no settings gear)
+            drawerHeight = min(326, bounds.height * 0.88)
         } else {
             drawerHeight = bounds.height < bounds.width
-                ? min(bounds.height * 0.92, 560)
-                : min(bounds.height * 0.62, 560)
+                ? min(bounds.height * 0.88, 520)
+                : min(bounds.height * 0.62, 520)
         }
-        let size = CGSize(width: Constants.expandedBarWidth, height: drawerHeight)
-        let margin: CGFloat = 8
-        let x: CGFloat = onRight
-            ? (bounds.width - max(safeRight, margin) - size.width)
-            : max(safeLeft, margin)
-        let y = min(max(centerY - size.height / 2, 2), max(2, bounds.height - size.height - 2))
-        return CGRect(x: x, y: y, width: size.width, height: size.height)
+        let w = Constants.expandedBarWidth
+        let h = min(drawerHeight, safe.height)
+        let edgeMargin: CGFloat = 8
+        let clampedX = min(max(centerX - w / 2, safe.minX), max(safe.minX, safe.maxX - w))
+        let clampedY = min(max(centerY - h / 2, safe.minY), max(safe.minY, safe.maxY - h))
+        switch edge {
+        case .left:
+            return CGRect(x: max(safeLeft, edgeMargin), y: clampedY, width: w, height: h)
+        case .right:
+            return CGRect(x: bounds.width - max(safeRight, edgeMargin) - w, y: clampedY, width: w, height: h)
+        case .top:
+            return CGRect(x: clampedX, y: safe.minY, width: w, height: h)
+        case .bottom:
+            return CGRect(x: clampedX, y: max(safe.minY, safe.maxY - h), width: w, height: h)
+        }
     }
 
     /// Current on-screen center of the dock (live value while dragging).
@@ -452,11 +505,12 @@ enum LCHostOrientationLock {
         return CGPoint(x: frame.midX, y: frame.midY)
     }
 
-    // MARK: - Live drag (transform-only while dragging so SwiftUI does not
-    // re-layout on every move event; the real frame is committed on end)
+    // MARK: - Live drag (Classic vertical drag + native UIPanGestureRecognizer free 2D AssistiveTouch drag)
 
     private var liveDragStartFrame: CGRect?
     var liveDragStartCenter: CGPoint?
+    private var popupPanStartCenter: CGPoint?
+    private var popupPanGesture: UIPanGestureRecognizer?
 
     func beginLiveDockDrag() {
         guard let hostingController = hostingController, let keyWindow = keyWindow, liveDragStartFrame == nil else { return }
@@ -481,75 +535,105 @@ enum LCHostOrientationLock {
         liveDragStartFrame = nil
     }
 
-    /// Free 2D live drag for the collapsed floating pop-up button (clamped within screen bounds).
-    func updateLivePopupDrag(translation: CGSize) {
-        guard let hostingController = hostingController, let keyWindow = keyWindow, let start = liveDragStartFrame else { return }
-        let bounds = keyWindow.bounds
-        let safeTop = max(safeAreaInsets.top + 6, 12)
-        let safeBottom = max(safeAreaInsets.bottom + 6, 12)
-        let minX = max(safeAreaInsets.left, 4)
-        let maxX = max(minX, bounds.width - max(safeAreaInsets.right, 4) - start.width)
-        let minY = safeTop
-        let maxY = max(minY, bounds.height - safeBottom - start.height)
-        let targetX = min(max(start.origin.x + translation.width, minX), maxX)
-        let targetY = min(max(start.origin.y + translation.height, minY), maxY)
-        hostingController.view.transform = CGAffineTransform(
-            translationX: targetX - start.origin.x,
-            y: targetY - start.origin.y
-        )
+    private func installPopupPanGestureIfNeeded() {
+        guard let hostView = hostingController?.view, popupPanGesture == nil else { return }
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePopupPan(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        hostView.addGestureRecognizer(pan)
+        popupPanGesture = pan
     }
 
-    /// Ends a 2D drag on the floating pop-up button and magnetically snaps it to the nearest
-    /// left or right screen edge (just like iOS AssistiveTouch).
-    func endLivePopupDragSnapToEdge(translation: CGSize) {
-        guard let hostingController = hostingController, let keyWindow = keyWindow, let start = liveDragStartFrame else { return }
-        let bounds = keyWindow.bounds
-        let safeTop = max(safeAreaInsets.top + 6, 12)
-        let safeBottom = max(safeAreaInsets.bottom + 6, 12)
-        let minX = max(safeAreaInsets.left, 4)
-        let maxX = max(minX, bounds.width - max(safeAreaInsets.right, 4) - start.width)
-        let minY = safeTop
-        let maxY = max(minY, bounds.height - safeBottom - start.height)
+    @objc private func handlePopupPan(_ gesture: UIPanGestureRecognizer) {
+        guard isVisible, isCollapsed, !isClassicOriginalDock,
+              let hostView = hostingController?.view,
+              let window = keyWindow else { return }
 
-        let droppedOriginX = min(max(start.origin.x + translation.width, minX), maxX)
-        let droppedOriginY = min(max(start.origin.y + translation.height, minY), maxY)
-        let droppedFrame = CGRect(x: droppedOriginX, y: droppedOriginY, width: start.width, height: start.height)
+        let bounds = window.bounds
+        let safe = popupSafeBounds(in: bounds)
+        let halfW = hostView.bounds.width * 0.5
+        let halfH = hostView.bounds.height * 0.5
 
-        let snapRight = droppedFrame.midX >= bounds.width * 0.5
-        LCUtils.appGroupUserDefault.set(snapRight, forKey: "LCMultitaskDockOnRight")
-        persistDockCenterY(droppedFrame.midY)
+        switch gesture.state {
+        case .began:
+            hostView.layer.removeAllAnimations()
+            popupPanStartCenter = hostView.center
+            liveDragStartFrame = hostView.frame
+            window.bringSubviewToFront(hostView)
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                hostView.transform = CGAffineTransform(scaleX: 1.08, y: 1.08)
+            }
+        case .changed:
+            guard let startCenter = popupPanStartCenter else { return }
+            let t = gesture.translation(in: window)
+            let cx = min(max(startCenter.x + t.x, safe.minX + halfW), safe.maxX - halfW)
+            let cy = min(max(startCenter.y + t.y, safe.minY + halfH), safe.maxY - halfH)
+            hostView.center = CGPoint(x: cx, y: cy)
+        case .ended, .cancelled, .failed:
+            let velocity = gesture.velocity(in: window)
+            let current = hostView.center
+            let projX = min(max(current.x + velocity.x * 0.11, safe.minX + halfW), safe.maxX - halfW)
+            let projY = min(max(current.y + velocity.y * 0.11, safe.minY + halfH), safe.maxY - halfH)
 
-        let snappedTarget = frameForCenterY(droppedFrame.midY, in: bounds)
+            let dLeft = abs(projX - (safe.minX + halfW))
+            let dRight = abs((safe.maxX - halfW) - projX)
+            let dTop = abs(projY - (safe.minY + halfH))
+            let dBottom = abs((safe.maxY - halfH) - projY)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        hostingController.view.transform = .identity
-        hostingController.view.frame = droppedFrame
-        CATransaction.commit()
-        liveDragStartFrame = nil
+            let minDist = min(min(dLeft, dRight), min(dTop, dBottom))
+            let targetEdge: PopupEdge
+            if minDist == dLeft {
+                targetEdge = .left
+            } else if minDist == dRight {
+                targetEdge = .right
+            } else if minDist == dTop {
+                targetEdge = .top
+            } else {
+                targetEdge = .bottom
+            }
 
-        UIView.animate(
-            withDuration: 0.34,
-            delay: 0,
-            usingSpringWithDamping: 0.78,
-            initialSpringVelocity: 0.35,
-            options: [.curveEaseOut, .allowUserInteraction]
-        ) {
-            hostingController.view.frame = snappedTarget
+            let defaults = LCUtils.appGroupUserDefault
+            defaults.set(targetEdge.rawValue, forKey: "LCMultitaskDockEdge")
+            defaults.set(targetEdge == .right, forKey: "LCMultitaskDockOnRight")
+            persistDockCenter(x: projX, y: projY)
+
+            popupPanStartCenter = nil
+            liveDragStartFrame = nil
+
+            let snappedFrame = frameForCenterY(projY, in: bounds)
+            let targetCenter = CGPoint(x: snappedFrame.midX, y: snappedFrame.midY)
+
+            UIView.animate(
+                withDuration: 0.38,
+                delay: 0,
+                usingSpringWithDamping: 0.76,
+                initialSpringVelocity: 0.45,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                hostView.transform = .identity
+                hostView.center = targetCenter
+            } completion: { _ in
+                if self.isCollapsed && self.liveDragStartFrame == nil {
+                    hostView.frame = snappedFrame
+                }
+            }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        default:
+            break
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     /// Drop any in-flight live drag (expand/collapse or rotation mid-drag).
     private func cancelLiveDockDrag() {
-        guard liveDragStartFrame != nil else { return }
+        guard liveDragStartFrame != nil || popupPanStartCenter != nil else { return }
         hostingController?.view.transform = .identity
         liveDragStartFrame = nil
         liveDragStartCenter = nil
+        popupPanStartCenter = nil
     }
 
-    /// Persist a dragged vertical position (as a fraction of screen height,
-    /// rotation-safe).
+    /// Persist a dragged vertical position (as a fraction of screen height, rotation-safe).
     func persistDockCenterY(_ centerY: CGFloat) {
         guard let keyWindow = keyWindow, keyWindow.bounds.height > 0 else { return }
         let defaults = LCUtils.appGroupUserDefault
@@ -557,10 +641,21 @@ enum LCHostOrientationLock {
         defaults.set(Double(centerY / keyWindow.bounds.height), forKey: "LCMultitaskDockCenterY")
     }
 
+    /// Persist both axes of a dragged position (as fractions of screen size, rotation-safe).
+    func persistDockCenter(x centerX: CGFloat, y centerY: CGFloat) {
+        guard let keyWindow = keyWindow, keyWindow.bounds.width > 0, keyWindow.bounds.height > 0 else { return }
+        let defaults = LCUtils.appGroupUserDefault
+        defaults.set(true, forKey: "LCMultitaskDockCustomCenter")
+        defaults.set(Double(centerX / keyWindow.bounds.width), forKey: "LCMultitaskDockCenterX")
+        defaults.set(Double(centerY / keyWindow.bounds.height), forKey: "LCMultitaskDockCenterY")
+    }
 
     /// Forget the custom position and return to the default right-edge anchor.
     func resetDockPosition() {
-        LCUtils.appGroupUserDefault.set(false, forKey: "LCMultitaskDockCustomCenter")
+        let defaults = LCUtils.appGroupUserDefault
+        defaults.set(false, forKey: "LCMultitaskDockCustomCenter")
+        defaults.set(PopupEdge.right.rawValue, forKey: "LCMultitaskDockEdge")
+        defaults.set(true, forKey: "LCMultitaskDockOnRight")
         updateDockFrame()
     }
 
@@ -595,6 +690,7 @@ enum LCHostOrientationLock {
             window.addGestureRecognizer(leftPan)
             leftEdgePanGesture = leftPan
         }
+        installPopupPanGestureIfNeeded()
     }
 
     @objc private func handleOutsideTap() {
@@ -623,7 +719,17 @@ enum LCHostOrientationLock {
         }
     }
 
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === popupPanGesture {
+            return isVisible && isCollapsed && !isClassicOriginalDock
+        }
+        return true
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === popupPanGesture {
+            return isVisible && isCollapsed && !isClassicOriginalDock
+        }
         if gestureRecognizer === rightEdgePanGesture {
             return isVisible && isClassicOriginalDock && isDockHidden && isClassicOnRightSide
         }
@@ -645,6 +751,9 @@ enum LCHostOrientationLock {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        if gestureRecognizer === popupPanGesture {
+            return false
+        }
         // Edge-pan gestures must NEVER scroll/swipe the Home Screen or background apps underneath!
         if gestureRecognizer === rightEdgePanGesture || gestureRecognizer === leftEdgePanGesture {
             return false
@@ -1521,7 +1630,7 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// Always-visible floating pop-up icon inside the continuous 44x44 circle.
-    /// Tap to expand symmetrically; drag anywhere and release to snap flush to the nearest left or right edge (like iOS AssistiveTouch).
+    /// Tap to expand; drag freely anywhere via UIPanGestureRecognizer and release to snap flush to any of the 4 screen edges (like iOS AssistiveTouch).
     private var collapsedSideHandleBar: some View {
         let hasActiveApp = dockManager.apps.contains { dockManager.isAppActive($0) }
         return ZStack(alignment: .topTrailing) {
@@ -1546,16 +1655,6 @@ public struct MultitaskDockSwiftView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             dockManager.setDockCollapsed(false)
         }
-        .gesture(
-            DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { value in
-                    dockManager.beginLiveDockDrag()
-                    dockManager.updateLivePopupDrag(translation: value.translation)
-                }
-                .onEnded { value in
-                    dockManager.endLivePopupDragSnapToEdge(translation: value.translation)
-                }
-        )
     }
 
     /// Expanded vertical drawer content inside the continuous elongating capsule.
@@ -1577,8 +1676,6 @@ public struct MultitaskDockSwiftView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
-
-            gearButton
 
             // Generous bottom close button (always tappable even inside fullscreen guest apps)
             Button {
@@ -1798,13 +1895,6 @@ public struct MultitaskDockSwiftView: View {
                     .foregroundColor(.white)
             }
             .frame(width: 38, height: 38)
-        }
-    }
-
-    /// Settings gear: opens the app Settings sheet (via SpringBoard).
-    private var gearButton: some View {
-        actionButton(symbol: "gearshape.fill", colors: [Color(red: 199/255, green: 199/255, blue: 204/255), Color(red: 99/255, green: 99/255, blue: 102/255)]) {
-            dockManager.postQuickAction("settings")
         }
     }
 

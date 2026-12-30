@@ -21,6 +21,7 @@ struct LCInterfaceSettingsView: View {
     @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var ios18WidgetScale: Double = 1.0
     @AppStorage("LCiOS18ShowQuickBar", store: LCUtils.appGroupUserDefault) private var ios18ShowQuickBar: Bool = true
     @AppStorage("LCiOS18LargeIcons", store: LCUtils.appGroupUserDefault) private var ios18LargeIcons: Bool = false
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
     @AppStorage("LCClassicDockStyle", store: LCUtils.appGroupUserDefault) private var classicDockStyle: String = "new"
 
     @ObservedObject private var sortManager = LCAppSortManager.shared
@@ -105,6 +106,12 @@ struct LCInterfaceSettingsView: View {
                         .frame(maxWidth: 205)
                     }
 
+                    if #available(iOS 18.0, *) {
+                        Toggle(isOn: $darkModeIcon) {
+                            Text("lc.settings.darkModeIcon".loc)
+                        }
+                    }
+
                     HStack {
                         Text(lcUI("accent_color"))
                         Spacer()
@@ -132,11 +139,11 @@ struct LCInterfaceSettingsView: View {
 
                 Section(lcUI("home_screen")) {
                     HStack {
-                        Text("Kích cỡ biểu tượng")
+                        Text(lcUI("settings_icon_size"))
                         Spacer()
-                        Picker("Kích cỡ biểu tượng", selection: $ios18LargeIcons) {
-                            Text("Nhỏ").tag(false)
-                            Text("Lớn").tag(true)
+                        Picker(lcUI("settings_icon_size"), selection: $ios18LargeIcons) {
+                            Text(lcUI("settings_icon_small")).tag(false)
+                            Text(lcUI("settings_icon_large")).tag(true)
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 165)
@@ -201,7 +208,7 @@ struct LCInterfaceSettingsView: View {
 
             }
         }
-        .navigationTitle(lcUI("interface_home_screen"))
+        .navigationTitle(lcUI("customize_interface"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if uiStyle == "game" || uiStyle == "oneui" { uiStyle = "ios18" }
