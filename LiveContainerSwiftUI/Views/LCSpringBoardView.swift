@@ -1112,7 +1112,7 @@ struct LCSpringBoardView: View {
         LCTileInteractiveWrapper(
             isEditing: isEditing,
             onTap: {
-                if w.kind == .media && w.mediaFile.isEmpty {
+                if w.kind == .media && (w.mediaFile ?? "").isEmpty {
                     LCWidgetMediaPickerPresenter.shared.presentPicker(for: w.id)
                 }
             },
