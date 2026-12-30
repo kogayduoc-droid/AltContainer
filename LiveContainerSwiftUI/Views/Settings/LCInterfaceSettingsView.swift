@@ -211,7 +211,7 @@ struct LCInterfaceSettingsView: View {
     private func selectMode(_ style: String) {
         guard uiStyle != style else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+        withAnimation(.easeInOut(duration: 0.34)) {
             uiStyle = style
         }
         if #available(iOS 16.0, *) {

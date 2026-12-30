@@ -24,42 +24,47 @@ struct LCTabView: View {
     
     var body: some View {
         ZStack {
-            Group {
-                switch uiStyle {
-                case "classic":
-                    TabView(selection: $sharedModel.selectedTab) {
-                        if DataManager.shared.model.multiLCStatus != 2 {
-                            LCSourcesView()
-                                .tabItem {
-                                    Label("lc.tabView.sources".loc, systemImage: "books.vertical")
-                                }
-                                .tag(LCTabIdentifier.sources)
-                        }
-                        LCAppListView()
+            if uiStyle == "classic" {
+                TabView(selection: $sharedModel.selectedTab) {
+                    if DataManager.shared.model.multiLCStatus != 2 {
+                        LCSourcesView()
                             .tabItem {
-                                Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                                Label("lc.tabView.sources".loc, systemImage: "books.vertical")
                             }
-                            .tag(LCTabIdentifier.apps)
-                        if DataManager.shared.model.multiLCStatus != 2 {
-                            LCTweaksView()
-                                .tabItem{
-                                    Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                                }
-                                .tag(LCTabIdentifier.tweaks)
-                        }
-                        
-                        LCSettingsView()
-                            .tabItem {
-                                Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
-                            }
-                            .tag(LCTabIdentifier.settings)
+                            .tag(LCTabIdentifier.sources)
                     }
-                default:
-                    LCSpringBoardView()
+                    LCAppListView()
+                        .tabItem {
+                            Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                        }
+                        .tag(LCTabIdentifier.apps)
+                    if DataManager.shared.model.multiLCStatus != 2 {
+                        LCTweaksView()
+                            .tabItem{
+                                Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                            }
+                            .tag(LCTabIdentifier.tweaks)
+                    }
+                    
+                    LCSettingsView()
+                        .tabItem {
+                            Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                        }
+                        .tag(LCTabIdentifier.settings)
                 }
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.98)),
+                    removal: .opacity
+                ))
+            } else {
+                LCSpringBoardView()
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.98)),
+                        removal: .opacity
+                    ))
             }
-
         }
+        .animation(.easeInOut(duration: 0.34), value: uiStyle)
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
