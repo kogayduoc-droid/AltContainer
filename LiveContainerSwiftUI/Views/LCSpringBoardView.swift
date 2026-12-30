@@ -185,7 +185,13 @@ struct LCSpringBoardView: View {
     @ObservedObject private var customIconManager = LCCustomAppIconManager.shared
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
 
-    // 2D Edit-mode drag state
+    // 2D Edit-mode & hold-to-drag state
+    private enum QuickMenuTarget {
+        case app(LCAppModel)
+        case folder(LCFolderItem)
+        case widget(LCWidgetItem, LCHomePlacement)
+    }
+
     @State private var draggingItemId: String? = nil
     @State private var dragFingerPos: CGPoint = .zero
     @State private var dragAnchorOffset: CGSize = .zero
@@ -199,6 +205,9 @@ struct LCSpringBoardView: View {
     @State private var edgeFlipSince: Date? = nil
     @State private var lastEdgeFlipAt: Date = .distantPast
     @State private var dragExtraPage: Bool = false
+    @State private var quickMenuTarget: QuickMenuTarget? = nil
+    @State private var holdMenuItemId: String? = nil
+    @State private var holdMenuWorkItem: DispatchWorkItem? = nil
 
     // Physical phone orientation -> rotates app icons only without rotating the whole page
     @State private var deviceIconAngle: Double = 0
@@ -415,6 +424,12 @@ struct LCSpringBoardView: View {
                     .zIndex(45)
             }
 
+            if let target = quickMenuTarget {
+                quickActionMenuOverlay(target)
+                    .transition(.opacity)
+                    .zIndex(70)
+            }
+
             if spotlightShow {
                 spotlightOverlay
                     .transition(.opacity)
@@ -442,6 +457,16 @@ struct LCSpringBoardView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             updateDeviceIconAngle()
+        }
+        .onChange(of: page) { _ in
+            holdMenuWorkItem?.cancel()
+            holdMenuWorkItem = nil
+            holdMenuItemId = nil
+        }
+        .onChange(of: isEditing) { _ in
+            holdMenuWorkItem?.cancel()
+            holdMenuWorkItem = nil
+            holdMenuItemId = nil
         }
         .onChange(of: apps.count) { _ in
             syncGrid()
@@ -757,7 +782,7 @@ struct LCSpringBoardView: View {
                         } else if let fid = placement.folderId, let folder = folderById[fid] {
                             folderTile(folder, index: hashIdx)
                         } else if let ak = placement.appKey, let app = appByKey[ak] {
-                            appTile(app, index: hashIdx)
+                            appTile(app, index: hashIdx, enableContextMenu: false)
                         }
                     }
                     .frame(width: rect.width, height: placement.isWidget ? widgetExactH : rect.height)
@@ -780,10 +805,8 @@ struct LCSpringBoardView: View {
                     .animation(.spring(response: 0.22, dampingFraction: 0.78), value: stackTargetId)
                     .lcGridDrag(
                         enabled: isEditing,
-                        gesture: DragGesture(minimumDistance: 0, coordinateSpace: .named(coordSpace))
+                        gesture: DragGesture(minimumDistance: 4, coordinateSpace: .named(coordSpace))
                             .onChanged { value in
-                                let dist = hypot(value.translation.width, value.translation.height)
-                                guard draggingItemId == placement.id || dist >= 4 else { return }
                                 handleGridDragChanged(
                                     placementId: placement.id,
                                     rect: rect,
@@ -812,30 +835,67 @@ struct LCSpringBoardView: View {
                     )
                     .lcHoldToDrag(
                         enabled: !isEditing,
-                        gesture: LongPressGesture(minimumDuration: 0.24)
-                            .sequenced(before: DragGesture(minimumDistance: 10, coordinateSpace: .named(coordSpace)))
+                        gesture: LongPressGesture(minimumDuration: 0.20)
+                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(coordSpace)))
                             .onChanged { phase in
-                                if case .second(true, let dragValue?) = phase {
+                                switch phase {
+                                case .second(true, nil):
+                                    // 0.20s hold reached: lock page scroll & arm stationary quick action menu (0.45s total)
+                                    if holdMenuItemId != placement.id && draggingItemId == nil && quickMenuTarget == nil {
+                                        holdMenuWorkItem?.cancel()
+                                        holdMenuItemId = placement.id
+                                        let work = DispatchWorkItem {
+                                            guard holdMenuItemId == placement.id,
+                                                  draggingItemId == nil,
+                                                  !isEditing,
+                                                  quickMenuTarget == nil else { return }
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            holdMenuItemId = nil
+                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                                if let wid = placement.widgetId, let widget = widgetById[wid] {
+                                                    quickMenuTarget = .widget(widget, placement)
+                                                } else if let fid = placement.folderId, let folder = folderById[fid] {
+                                                    quickMenuTarget = .folder(folder)
+                                                } else if let ak = placement.appKey, let app = appByKey[ak] {
+                                                    quickMenuTarget = .app(app)
+                                                }
+                                            }
+                                        }
+                                        holdMenuWorkItem = work
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+                                    }
+                                case .second(true, let dragValue?):
+                                    guard quickMenuTarget == nil else { return }
                                     let dist = hypot(dragValue.translation.width, dragValue.translation.height)
-                                    guard draggingItemId != nil || dist >= 10 else { return }
-                                    handleGridDragChanged(
-                                        placementId: placement.id,
-                                        rect: rect,
-                                        value: dragValue,
-                                        pageIndex: pageIndex,
-                                        pageWidth: geo.size.width,
-                                        padX: padX,
-                                        padTop: padTop,
-                                        cellW: cellW,
-                                        cellH: cellH,
-                                        colGap: colGap,
-                                        rowGap: rowGap,
-                                        cols: cols,
-                                        rows: rows
-                                    )
+                                    if draggingItemId == placement.id || dist >= 6 {
+                                        // Finger moved -> cancel quick menu timer and drag icon + label together immediately
+                                        holdMenuWorkItem?.cancel()
+                                        holdMenuWorkItem = nil
+                                        holdMenuItemId = nil
+                                        handleGridDragChanged(
+                                            placementId: placement.id,
+                                            rect: rect,
+                                            value: dragValue,
+                                            pageIndex: pageIndex,
+                                            pageWidth: geo.size.width,
+                                            padX: padX,
+                                            padTop: padTop,
+                                            cellW: cellW,
+                                            cellH: cellH,
+                                            colGap: colGap,
+                                            rowGap: rowGap,
+                                            cols: cols,
+                                            rows: rows
+                                        )
+                                    }
+                                default:
+                                    break
                                 }
                             }
                             .onEnded { phase in
+                                holdMenuWorkItem?.cancel()
+                                holdMenuWorkItem = nil
+                                holdMenuItemId = nil
                                 if case .second(true, _) = phase, draggingItemId == placement.id {
                                     handleGridDragEnded(
                                         placementId: placement.id,
@@ -848,6 +908,7 @@ struct LCSpringBoardView: View {
                     )
                 }
             }
+            .background(LCPageScrollLockView(isLocked: draggingItemId != nil || holdMenuItemId != nil))
             .coordinateSpace(name: coordSpace)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1093,55 +1154,295 @@ struct LCSpringBoardView: View {
                 }
             }
         )
-        .contextMenu {
-            if w.kind == .media {
-                Button {
-                    LCWidgetMediaPickerPresenter.shared.presentPicker(for: w.id)
-                } label: {
-                    Label(lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled")
+    }
+
+    // MARK: - Custom iOS 18 Quick Action Menu (Replaces UIKit .contextMenu on Home Grid)
+
+    private func dismissQuickMenu() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            quickMenuTarget = nil
+        }
+    }
+
+    private func quickMenuRow(
+        title: String,
+        systemImage: String,
+        destructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            dismissQuickMenu()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(destructive ? .red : .primary)
+                    .lineLimit(1)
+                Spacer(minLength: 10)
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(destructive ? .red : .primary.opacity(0.82))
+                    .frame(width: 22)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func quickActionMenuOverlay(_ target: QuickMenuTarget) -> some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    dismissQuickMenu()
                 }
-                Button {
-                    activeSheet = .adjustWidgetMedia(w.id)
-                } label: {
-                    Label(lcUI("widget_adjust_media"), systemImage: "crop")
+
+            VStack(spacing: 12) {
+                quickMenuHeader(target)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        switch target {
+                        case .app(let model):
+                            quickMenuAppActions(model)
+                        case .folder(let folder):
+                            quickMenuFolderActions(folder)
+                        case .widget(let widget, let placement):
+                            quickMenuWidgetActions(widget, placement: placement)
+                        }
+                    }
+                }
+                .frame(maxHeight: 380)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+                }
+                .shadow(color: .black.opacity(0.32), radius: 24, y: 12)
+            }
+            .frame(width: 268)
+            .padding(.horizontal, 20)
+            .transition(.scale(scale: 0.92).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private func quickMenuHeader(_ target: QuickMenuTarget) -> some View {
+        switch target {
+        case .app(let model):
+            HStack(spacing: 12) {
+                styledAppIcon(model, size: 46, applyShadow: false)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.appInfo.displayName() ?? model.displayName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    Text(model.bundleIdentifier)
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+            }
+        case .folder(let folder):
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(accentColor)
+                Text(folder.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+            }
+        case .widget(let widget, _):
+            HStack(spacing: 10) {
+                Image(systemName: widget.kind == .media ? "photo.on.rectangle.angled" : "square.grid.2x2")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(accentColor)
+                Text(widget.kind.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func quickMenuAppActions(_ model: LCAppModel) -> some View {
+        quickMenuRow(title: "lc.appBanner.run".loc, systemImage: "play.fill") {
+            handleAppTap(model, skipContainerPicker: true)
+        }
+        if #available(iOS 16.1, *) {
+            Divider().padding(.leading, 16)
+            quickMenuRow(title: "lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle") {
+                performLaunch(model, multitaskOverride: true)
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: "lc.tabView.settings".loc, systemImage: "gearshape") {
+            activeSheet = .appSettings(model)
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: "lc.appBanner.openDataFolder".loc, systemImage: "folder") {
+            openDataFolder(model)
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                isEditing = true
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: "Đổi icon (Ảnh / GIF / Video)", systemImage: "photo.on.rectangle.angled") {
+            LCCustomAppIconPickerPresenter.shared.presentPicker(for: appKey(model))
+        }
+        if customIconManager.entry(for: appKey(model)) != nil {
+            Divider().padding(.leading, 16)
+            quickMenuRow(title: "Khôi phục icon gốc", systemImage: "arrow.counterclockwise", destructive: true) {
+                customIconManager.removeCustomIcon(for: appKey(model))
+            }
+        }
+        Divider().padding(.leading, 16)
+        if dockStore.contains(model, in: apps) {
+            quickMenuRow(title: lcUI("remove_from_dock"), systemImage: "minus.rectangle", destructive: true) {
+                dockStore.remove(model, from: apps)
+            }
+        } else {
+            quickMenuRow(title: lcUI("add_to_dock"), systemImage: "plus.rectangle.on.rectangle") {
+                if dockStore.dockApps(from: apps).count >= LCDockStore.maxDockApps {
+                    showToast(lcUI("dock_full"))
+                } else {
+                    dockStore.add(model, from: apps)
                 }
             }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    gridStore.move(
-                        id: placement.id,
-                        toPage: placement.page,
-                        col: placement.col,
-                        row: max(0, placement.row - 1),
-                        cols: columnCount,
-                        rows: gridRowCount,
-                        persist: true
-                    )
-                }
-            } label: {
-                Label(lcUI("move_up"), systemImage: "arrow.up")
+        }
+        Divider().padding(.leading, 16)
+        if bookmarkStore.contains(model) {
+            quickMenuRow(title: lcUI("remove_bookmark"), systemImage: "bookmark.slash") {
+                bookmarkStore.toggle(model)
             }
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    gridStore.move(
-                        id: placement.id,
-                        toPage: placement.page,
-                        col: placement.col,
-                        row: min(max(0, gridRowCount - placement.rowSpan), placement.row + 1),
-                        cols: columnCount,
-                        rows: gridRowCount,
-                        persist: true
-                    )
-                }
-            } label: {
-                Label(lcUI("move_down"), systemImage: "arrow.down")
+        } else {
+            quickMenuRow(title: lcUI("bookmark_app"), systemImage: "bookmark") {
+                bookmarkStore.toggle(model)
             }
-            Button(role: .destructive) {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    widgetStore.removeWidget(id: w.id)
+        }
+        if let containingFolder = folderStore.folder(containing: appKey(model)) {
+            Divider().padding(.leading, 16)
+            quickMenuRow(title: lcUI("remove_from_folder"), systemImage: "folder.badge.minus", destructive: true) {
+                folderStore.removeApp(key: appKey(model))
+                if expandedFolderId == containingFolder.id {
+                    if let updated = folderStore.folder(id: containingFolder.id) {
+                        expandedLibraryApps = folderStore.resolvedApps(in: updated, from: apps)
+                        expandedLibraryTitle = updated.name
+                    } else {
+                        expandedFolderId = nil
+                        expandedLibraryTitle = nil
+                        expandedLibraryApps = []
+                    }
                 }
-            } label: {
-                Label("lc.common.delete".loc, systemImage: "trash")
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: "lc.appBanner.uninstall".loc, systemImage: "trash", destructive: true) {
+            Task { await lcUninstallApp(model) }
+        }
+    }
+
+    @ViewBuilder
+    private func quickMenuFolderActions(_ folder: LCFolderItem) -> some View {
+        quickMenuRow(title: lcUI("rename_folder"), systemImage: "pencil") {
+            startRenameFolder(folder)
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                isEditing = true
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: lcUI("delete_folder"), systemImage: "trash", destructive: true) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                folderStore.deleteFolder(id: folder.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func quickMenuWidgetActions(_ w: LCWidgetItem, placement: LCHomePlacement) -> some View {
+        if w.kind == .media {
+            quickMenuRow(title: lcUI("widget_pick_media"), systemImage: "photo.on.rectangle.angled") {
+                LCWidgetMediaPickerPresenter.shared.presentPicker(for: w.id)
+            }
+            Divider().padding(.leading, 16)
+            quickMenuRow(title: lcUI("widget_adjust_media"), systemImage: "crop") {
+                activeSheet = .adjustWidgetMedia(w.id)
+            }
+            Divider().padding(.leading, 16)
+        }
+        quickMenuRow(title: lcUI("move_up"), systemImage: "arrow.up") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                gridStore.move(
+                    id: placement.id,
+                    toPage: placement.page,
+                    col: placement.col,
+                    row: max(0, placement.row - 1),
+                    cols: columnCount,
+                    rows: gridRowCount,
+                    persist: true
+                )
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: lcUI("move_down"), systemImage: "arrow.down") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                gridStore.move(
+                    id: placement.id,
+                    toPage: placement.page,
+                    col: placement.col,
+                    row: min(max(0, gridRowCount - placement.rowSpan), placement.row + 1),
+                    cols: columnCount,
+                    rows: gridRowCount,
+                    persist: true
+                )
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                isEditing = true
+            }
+        }
+        Divider().padding(.leading, 16)
+        quickMenuRow(title: "lc.common.delete".loc, systemImage: "trash", destructive: true) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                widgetStore.removeWidget(id: w.id)
             }
         }
     }
@@ -1528,20 +1829,6 @@ struct LCSpringBoardView: View {
         .frame(width: iconDimension + 16)
         .rotationEffect(.degrees(jiggleAngle))
         .contentShape(Rectangle())
-        .lcContextMenu(enabled: !isEditing) {
-            Button {
-                startRenameFolder(folder)
-            } label: {
-                Label(lcUI("rename_folder"), systemImage: "pencil")
-            }
-            Button(role: .destructive) {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    folderStore.deleteFolder(id: folder.id)
-                }
-            } label: {
-                Label(lcUI("delete_folder"), systemImage: "trash")
-            }
-        }
         .onTapGesture {
             if !isEditing {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
@@ -1564,15 +1851,15 @@ struct LCSpringBoardView: View {
         }
     }
 
-    private func appTile(_ model: LCAppModel, index: Int) -> some View {
+    private func appTile(_ model: LCAppModel, index: Int, enableContextMenu: Bool = true) -> some View {
         let jiggleAngle: Double = isEditing ? (index.isMultiple(of: 2) ? (jigglePhase ? 1.4 : -1.3) : (jigglePhase ? -1.4 : 1.3)) : 0
         let radius = iconDimension * 0.225
 
         return VStack(spacing: largeIcons ? 0 : 6) {
             ZStack(alignment: .topTrailing) {
                 styledAppIcon(model, size: iconDimension, applyShadow: false)
-                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: radius, style: .continuous))
-                    .lcContextMenu(enabled: !isEditing) {
+                    .lcContextMenuPreview(enabled: enableContextMenu && !isEditing, cornerRadius: radius)
+                    .lcContextMenu(enabled: enableContextMenu && !isEditing) {
                         Button {
                             handleAppTap(model, skipContainerPicker: true)
                         } label: {
@@ -2953,6 +3240,15 @@ private extension View {
     }
 
     @ViewBuilder
+    func lcContextMenuPreview(enabled: Bool, cornerRadius: CGFloat) -> some View {
+        if enabled {
+            self.contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
     func lcContextMenu<MenuItems: View>(enabled: Bool, @ViewBuilder menuItems: () -> MenuItems) -> some View {
         if enabled {
             self.contextMenu(menuItems: menuItems)
@@ -2961,3 +3257,46 @@ private extension View {
         }
     }
 }
+
+/// Locks the enclosing TabView(.page) UIScrollView while holding/dragging a home screen item
+/// so horizontal drags move the icon smoothly without scrolling the page underneath.
+private struct LCPageScrollLockView: UIViewRepresentable {
+    let isLocked: Bool
+
+    final class LockView: UIView {
+        var isLocked: Bool = false {
+            didSet { applyScrollLock() }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyScrollLock()
+        }
+
+        func applyScrollLock() {
+            var cursor = superview
+            while let view = cursor {
+                if let scrollView = view as? UIScrollView {
+                    if scrollView.isScrollEnabled == isLocked {
+                        scrollView.isScrollEnabled = !isLocked
+                    }
+                    break
+                }
+                cursor = view.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> LockView {
+        let view = LockView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isLocked = isLocked
+        return view
+    }
+
+    func updateUIView(_ uiView: LockView, context: Context) {
+        uiView.isLocked = isLocked
+    }
+}
+
