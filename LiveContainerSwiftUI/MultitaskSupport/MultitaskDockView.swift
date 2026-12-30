@@ -380,6 +380,12 @@ enum LCHostOrientationLock {
         (LCUtils.appGroupUserDefault.string(forKey: "LCMultitaskDockPosition") ?? "right") != "left"
     }
 
+    var isPopupOnRightEdge: Bool {
+        let defaults = LCUtils.appGroupUserDefault
+        if defaults.object(forKey: "LCMultitaskDockOnRight") == nil { return true }
+        return defaults.bool(forKey: "LCMultitaskDockOnRight")
+    }
+
     func setClassicDockSide(onRight: Bool) {
         LCUtils.appGroupUserDefault.set(onRight ? "right" : "left", forKey: "LCMultitaskDockPosition")
         updateDockFrame(animated: true)
@@ -390,6 +396,8 @@ enum LCHostOrientationLock {
     private func frameForCenterY(_ centerY: CGFloat, in bounds: CGRect) -> CGRect {
         let safeRight = safeAreaInsets.right
         let safeLeft = safeAreaInsets.left
+        let safeTop = max(safeAreaInsets.top + 8, 20)
+        let safeBottom = max(safeAreaInsets.bottom + 8, 20)
         if isClassicOriginalDock {
             let w: CGFloat = 58
             let h: CGFloat = isCollapsed
@@ -406,14 +414,16 @@ enum LCHostOrientationLock {
             let y = min(max(centerY - h / 2, 20), max(20, bounds.height - h - 20))
             return CGRect(x: x, y: y, width: w, height: h)
         }
+        let onRight = isPopupOnRightEdge
         if isCollapsed {
-            // Sleek always-visible 44x44 floating pop-up button on the right edge;
-            // tapping it expands the drawer symmetrically outward from both top & bottom ends!
+            // Sleek always-visible 44x44 floating pop-up button snapped flush to the left or right edge (iOS AssistiveTouch style).
             let size = CGSize(width: 44, height: 44)
-            let margin: CGFloat = 10
-            let x = bounds.width - max(safeRight, margin) - size.width - 2
-            let y = min(max(centerY - size.height / 2, 20), max(20, bounds.height - size.height - 20))
-            return CGRect(x: max(margin, x), y: y, width: size.width, height: size.height)
+            let edgeMargin: CGFloat = 6
+            let x: CGFloat = onRight
+                ? (bounds.width - max(safeRight, edgeMargin) - size.width)
+                : max(safeLeft, edgeMargin)
+            let y = min(max(centerY - size.height / 2, safeTop), max(safeTop, bounds.height - size.height - safeBottom))
+            return CGRect(x: x, y: y, width: size.width, height: size.height)
         }
         let drawerHeight: CGFloat
         if dockPanelMode == .actions && !isActionsBookmarksExpanded {
@@ -425,10 +435,12 @@ enum LCHostOrientationLock {
                 : min(bounds.height * 0.62, 560)
         }
         let size = CGSize(width: Constants.expandedBarWidth, height: drawerHeight)
-        let margin: CGFloat = 10
-        let x = bounds.width - max(safeRight, margin) - size.width - margin
+        let margin: CGFloat = 8
+        let x: CGFloat = onRight
+            ? (bounds.width - max(safeRight, margin) - size.width)
+            : max(safeLeft, margin)
         let y = min(max(centerY - size.height / 2, 2), max(2, bounds.height - size.height - 2))
-        return CGRect(x: max(margin, x), y: y, width: size.width, height: size.height)
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
     /// Current on-screen center of the dock (live value while dragging).
@@ -469,6 +481,65 @@ enum LCHostOrientationLock {
         liveDragStartFrame = nil
     }
 
+    /// Free 2D live drag for the collapsed floating pop-up button (clamped within screen bounds).
+    func updateLivePopupDrag(translation: CGSize) {
+        guard let hostingController = hostingController, let keyWindow = keyWindow, let start = liveDragStartFrame else { return }
+        let bounds = keyWindow.bounds
+        let safeTop = max(safeAreaInsets.top + 6, 12)
+        let safeBottom = max(safeAreaInsets.bottom + 6, 12)
+        let minX = max(safeAreaInsets.left, 4)
+        let maxX = max(minX, bounds.width - max(safeAreaInsets.right, 4) - start.width)
+        let minY = safeTop
+        let maxY = max(minY, bounds.height - safeBottom - start.height)
+        let targetX = min(max(start.origin.x + translation.width, minX), maxX)
+        let targetY = min(max(start.origin.y + translation.height, minY), maxY)
+        hostingController.view.transform = CGAffineTransform(
+            translationX: targetX - start.origin.x,
+            y: targetY - start.origin.y
+        )
+    }
+
+    /// Ends a 2D drag on the floating pop-up button and magnetically snaps it to the nearest
+    /// left or right screen edge (just like iOS AssistiveTouch).
+    func endLivePopupDragSnapToEdge(translation: CGSize) {
+        guard let hostingController = hostingController, let keyWindow = keyWindow, let start = liveDragStartFrame else { return }
+        let bounds = keyWindow.bounds
+        let safeTop = max(safeAreaInsets.top + 6, 12)
+        let safeBottom = max(safeAreaInsets.bottom + 6, 12)
+        let minX = max(safeAreaInsets.left, 4)
+        let maxX = max(minX, bounds.width - max(safeAreaInsets.right, 4) - start.width)
+        let minY = safeTop
+        let maxY = max(minY, bounds.height - safeBottom - start.height)
+
+        let droppedOriginX = min(max(start.origin.x + translation.width, minX), maxX)
+        let droppedOriginY = min(max(start.origin.y + translation.height, minY), maxY)
+        let droppedFrame = CGRect(x: droppedOriginX, y: droppedOriginY, width: start.width, height: start.height)
+
+        let snapRight = droppedFrame.midX >= bounds.width * 0.5
+        LCUtils.appGroupUserDefault.set(snapRight, forKey: "LCMultitaskDockOnRight")
+        persistDockCenterY(droppedFrame.midY)
+
+        let snappedTarget = frameForCenterY(droppedFrame.midY, in: bounds)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hostingController.view.transform = .identity
+        hostingController.view.frame = droppedFrame
+        CATransaction.commit()
+        liveDragStartFrame = nil
+
+        UIView.animate(
+            withDuration: 0.34,
+            delay: 0,
+            usingSpringWithDamping: 0.78,
+            initialSpringVelocity: 0.35,
+            options: [.curveEaseOut, .allowUserInteraction]
+        ) {
+            hostingController.view.frame = snappedTarget
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     /// Drop any in-flight live drag (expand/collapse or rotation mid-drag).
     private func cancelLiveDockDrag() {
         guard liveDragStartFrame != nil else { return }
@@ -478,7 +549,7 @@ enum LCHostOrientationLock {
     }
 
     /// Persist a dragged vertical position (as a fraction of screen height,
-    /// rotation-safe). X stays anchored to the right edge.
+    /// rotation-safe).
     func persistDockCenterY(_ centerY: CGFloat) {
         guard let keyWindow = keyWindow, keyWindow.bounds.height > 0 else { return }
         let defaults = LCUtils.appGroupUserDefault
@@ -1450,32 +1521,41 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// Always-visible floating pop-up icon inside the continuous 44x44 circle.
+    /// Tap to expand symmetrically; drag anywhere and release to snap flush to the nearest left or right edge (like iOS AssistiveTouch).
     private var collapsedSideHandleBar: some View {
         let hasActiveApp = dockManager.apps.contains { dockManager.isAppActive($0) }
-        return Button {
+        return ZStack(alignment: .topTrailing) {
+            Image(systemName: "square.grid.2x2.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white.opacity(0.95))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if hasActiveApp {
+                Circle()
+                    .fill(Color(red: 48/255, green: 209/255, blue: 88/255))
+                    .frame(width: 8, height: 8)
+                    .overlay {
+                        Circle().stroke(Color.black.opacity(0.6), lineWidth: 1)
+                    }
+                    .padding(6)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             dockManager.setDockCollapsed(false)
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.95))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if hasActiveApp {
-                    Circle()
-                        .fill(Color(red: 48/255, green: 209/255, blue: 88/255))
-                        .frame(width: 8, height: 8)
-                        .overlay {
-                            Circle().stroke(Color.black.opacity(0.6), lineWidth: 1)
-                        }
-                        .padding(6)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .gesture(
+            DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                .onChanged { value in
+                    dockManager.beginLiveDockDrag()
+                    dockManager.updateLivePopupDrag(translation: value.translation)
+                }
+                .onEnded { value in
+                    dockManager.endLivePopupDragSnapToEdge(translation: value.translation)
+                }
+        )
     }
 
     /// Expanded vertical drawer content inside the continuous elongating capsule.
