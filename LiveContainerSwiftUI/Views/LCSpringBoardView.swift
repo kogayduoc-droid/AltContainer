@@ -161,7 +161,8 @@ struct LCSpringBoardView: View {
     private func handleQuickBarAction(_ notification: Notification) {
         guard let info = notification.userInfo, let action = info["action"] as? String else { return }
         switch action {
-        case "installIPA": choosingIPA = true
+        case "installIPA": showingInstallSourcePicker = true
+        case "installIPAFromURL": Task { await startInstallFromUrl() }
         case "sources": activeSheet = .sources
         case "tweaks": activeSheet = .tweaks
         case "settings":
@@ -232,6 +233,7 @@ struct LCSpringBoardView: View {
     @State private var containerPickerShow = false
 
     // IPA installation
+    @State private var showingInstallSourcePicker = false
     @State private var choosingIPA = false
     @State private var installProgressVisible = false
     @State private var installProgressPercentage: Float = 0.0
@@ -543,6 +545,15 @@ struct LCSpringBoardView: View {
             }
         } message: {
             Text(lcUI("choose_container_msg"))
+        }
+        .confirmationDialog(lcUI("install_ipa"), isPresented: $showingInstallSourcePicker, titleVisibility: .visible) {
+            Button(lcUI("install_ipa")) {
+                choosingIPA = true
+            }
+            Button("lc.appList.installFromUrl".loc) {
+                Task { await startInstallFromUrl() }
+            }
+            Button("lc.common.cancel".loc, role: .cancel) {}
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa], multiple: false, callback: { fileUrls in
             if let first = fileUrls.first {
