@@ -372,52 +372,67 @@ struct LCLiquidGlassMenuOverlay: View {
 
     private func glassMenuCard(maxHeight: CGFloat) -> some View {
         let corner: CGFloat = 28
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 2) {
-                ForEach(menu.actions) { action in
-                    if action.isSeparatorBefore {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.12))
-                            .frame(height: 0.6)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 4)
-                    }
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        dismissAnimated {
-                            action.handler()
-                        }
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: action.systemImage)
-                                .font(.system(size: 17, weight: .medium))
-                                .frame(width: 24, alignment: .center)
-                                .foregroundColor(action.isDestructive
-                                    ? Color(red: 1.0, green: 69/255, blue: 58/255)
-                                    : Color.white.opacity(0.96))
-
-                            Text(action.title)
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundColor(action.isDestructive
-                                    ? Color(red: 1.0, green: 69/255, blue: 58/255)
-                                    : Color.white.opacity(0.96))
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Spacer(minLength: 0)
-                        }
+        let rowsContent = VStack(spacing: 2) {
+            ForEach(menu.actions) { action in
+                if action.isSeparatorBefore {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(height: 0.6)
                         .padding(.horizontal, 18)
-                        .padding(.vertical, 11.5)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(LCGlassMenuRowButtonStyle())
+                        .padding(.vertical, 4)
                 }
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    dismissAnimated {
+                        action.handler()
+                    }
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: action.systemImage)
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 24, alignment: .center)
+                            .foregroundColor(action.isDestructive
+                                ? Color(red: 1.0, green: 69/255, blue: 58/255)
+                                : Color.white.opacity(0.96))
+
+                        Text(action.title)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(action.isDestructive
+                                ? Color(red: 1.0, green: 69/255, blue: 58/255)
+                                : Color.white.opacity(0.96))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11.5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(LCGlassMenuRowButtonStyle())
             }
-            .padding(.vertical, 9)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 9)
+
+        return Group {
+            if #available(iOS 16.0, *) {
+                ViewThatFits(in: .vertical) {
+                    rowsContent
+                    ScrollView(.vertical, showsIndicators: false) {
+                        rowsContent
+                    }
+                    .frame(height: maxHeight)
+                }
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    rowsContent
+                }
+                .frame(maxHeight: maxHeight)
+            }
+        }
         .frame(maxHeight: maxHeight)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .lcLiquidGlass(cornerRadius: corner, variant: .regular, interactive: false, accentGlow: true, shadowRadius: 26)
     }
 }

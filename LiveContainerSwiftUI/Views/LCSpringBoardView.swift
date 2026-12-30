@@ -1670,14 +1670,6 @@ struct LCSpringBoardView: View {
                 dockStore.remove(model, from: apps)
             })
         } else {
-            actions.append(LCGlassMenuAction(title: "lc.appBanner.openDataFolder".loc, systemImage: "folder") {
-                openDataFolder(model)
-            })
-            actions.append(LCGlassMenuAction(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                    isEditing = true
-                }
-            })
             actions.append(LCGlassMenuAction(
                 title: appCustomizer.isFavorite(model) ? lcUI("favorite_remove") : lcUI("favorite_add"),
                 systemImage: appCustomizer.isFavorite(model) ? "star.slash.fill" : "star.fill"
@@ -1689,36 +1681,6 @@ struct LCSpringBoardView: View {
                 appRenameDraft = appCustomizer.displayName(for: model)
                 showingAppRename = true
             })
-            actions.append(LCGlassMenuAction(title: lcUI("change_icon"), systemImage: "photo.on.rectangle.angled") {
-                LCCustomAppIconPickerPresenter.shared.presentPicker(for: appKey(model))
-            })
-            if customIconManager.entry(for: appKey(model)) != nil {
-                actions.append(LCGlassMenuAction(title: lcUI("restore_icon"), systemImage: "arrow.counterclockwise", isDestructive: true) {
-                    customIconManager.removeCustomIcon(for: appKey(model))
-                })
-            }
-            if dockStore.contains(model, in: apps) {
-                actions.append(LCGlassMenuAction(title: lcUI("remove_from_dock"), systemImage: "minus.rectangle", isDestructive: true) {
-                    dockStore.remove(model, from: apps)
-                })
-            } else {
-                actions.append(LCGlassMenuAction(title: lcUI("add_to_dock"), systemImage: "plus.rectangle.on.rectangle") {
-                    if dockStore.dockApps(from: apps).count >= LCDockStore.maxDockApps {
-                        showToast(lcUI("dock_full"))
-                    } else {
-                        dockStore.add(model, from: apps)
-                    }
-                })
-            }
-            if bookmarkStore.contains(model) {
-                actions.append(LCGlassMenuAction(title: lcUI("remove_bookmark"), systemImage: "bookmark.slash") {
-                    bookmarkStore.toggle(model)
-                })
-            } else {
-                actions.append(LCGlassMenuAction(title: lcUI("bookmark_app"), systemImage: "bookmark") {
-                    bookmarkStore.toggle(model)
-                })
-            }
             if let containingFolder = folderStore.folder(containing: appKey(model)) {
                 actions.append(LCGlassMenuAction(title: lcUI("remove_from_folder"), systemImage: "folder.badge.minus", isDestructive: true) {
                     folderStore.removeApp(key: appKey(model))

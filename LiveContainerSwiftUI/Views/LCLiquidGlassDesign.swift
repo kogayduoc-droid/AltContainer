@@ -62,44 +62,20 @@ struct LCLiquidGlassSurface: ViewModifier {
         case .clear:
             content
                 .glassEffect(.clear.interactive(interactive), in: shape)
-                .overlay {
-                    if accentGlow {
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: [accentColor.opacity(0.55), Color.white.opacity(0.28), accentColor.opacity(0.20)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
-                        )
-                    }
-                }
         case .regular:
             content
                 .glassEffect(.regular.interactive(interactive), in: shape)
-                .overlay {
-                    if accentGlow {
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.32), accentColor.opacity(0.34), Color.white.opacity(0.12)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.75
-                        )
-                    }
-                }
         case .tinted:
             content
                 .glassEffect(.regular.tint(accentColor.opacity(0.24)).interactive(interactive), in: shape)
                 .overlay {
                     shape.strokeBorder(
                         LinearGradient(
-                            colors: [accentColor.opacity(0.75), Color.white.opacity(0.42), accentColor.opacity(0.35)],
+                            colors: [accentColor.opacity(0.70), Color.white.opacity(0.36), accentColor.opacity(0.30)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 1.0
+                        lineWidth: 0.9
                     )
                 }
         }

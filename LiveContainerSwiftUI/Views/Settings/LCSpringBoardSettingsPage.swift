@@ -294,7 +294,6 @@ struct LCSpringBoardSettingsPage: View {
             activeSubpage = .screenTime
         } label: {
             HStack(spacing: 12) {
-                iconBadge(systemImage: "hourglass", colors: [.indigo, .purple])
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lcUI("screen_time"))
                         .font(.system(size: 15, weight: .semibold))
@@ -342,26 +341,20 @@ struct LCSpringBoardSettingsPage: View {
                     }
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        iconBadge(
-                            systemImage: certificateDataFound ? "checkmark.seal.fill" : "exclamationmark.shield.fill",
-                            colors: certificateDataFound
-                                ? [Color(red: 48/255, green: 209/255, blue: 88/255), Color(red: 24/255, green: 168/255, blue: 76/255)]
-                                : [Color(red: 255/255, green: 159/255, blue: 10/255), Color(red: 224/255, green: 108/255, blue: 16/255)]
-                        )
+                        Text("JIT-less")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(certificateDataFound ? Color(red: 48/255, green: 209/255, blue: 88/255) : Color.orange)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.white.opacity(0.45))
                     }
                     Text(certificateDataFound ? lcUI("settings_cert_ready") : lcUI("settings_cert_missing"))
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(primaryText)
                         .lineLimit(1)
-                    Text("JIT-less")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(secondaryText)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -377,12 +370,12 @@ struct LCSpringBoardSettingsPage: View {
                     activeSubpage = .dataManagement
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        iconBadge(
-                            systemImage: "square.stack.3d.up.fill",
-                            colors: [accentColor, accentColor.opacity(0.7)]
-                        )
+                        Text(storeName.isEmpty ? "Standalone" : storeName)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(secondaryText)
+                            .lineLimit(1)
                         Spacer()
                         Text("\(sharedModel.apps.count)")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -390,12 +383,8 @@ struct LCSpringBoardSettingsPage: View {
                             .monospacedDigit()
                     }
                     Text(lcUI("status_apps"))
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(primaryText)
-                        .lineLimit(1)
-                    Text(storeName.isEmpty ? "Standalone" : storeName)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(secondaryText)
                         .lineLimit(1)
                 }
                 .padding(14)
@@ -504,7 +493,6 @@ struct LCSpringBoardSettingsPage: View {
     private var jitAndEmulatorCard: some View {
         glassSection(title: lcUI("settings_jit_emu"), footer: "lc.settings.JitDesc".loc) {
             HStack(spacing: 12) {
-                iconBadge(systemImage: "bolt.fill", colors: [.orange, .yellow])
                 Text("lc.settings.jitEnabler".loc)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(primaryText)
@@ -541,7 +529,6 @@ struct LCSpringBoardSettingsPage: View {
             if jitEnabler == .SideJITServer || jitEnabler == .JITStreamerEBLegacy {
                 cardDivider
                 HStack(spacing: 12) {
-                    iconBadge(systemImage: "network", colors: [.cyan, .blue])
                     Text("lc.settings.JitAddress".loc)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(primaryText)
@@ -563,7 +550,6 @@ struct LCSpringBoardSettingsPage: View {
             if jitEnabler == .SideJITServer {
                 cardDivider
                 HStack(spacing: 12) {
-                    iconBadge(systemImage: "iphone", colors: [.gray, .secondary])
                     Text("lc.settings.JitUDID".loc)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(primaryText)
@@ -582,7 +568,6 @@ struct LCSpringBoardSettingsPage: View {
             if !sharedModel.arm32EmuApps.isEmpty {
                 cardDivider
                 HStack(spacing: 12) {
-                    iconBadge(systemImage: "cpu.fill", colors: [.indigo, .purple])
                     Text("lc.settings.selected32BitEmulator".loc)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(primaryText)
@@ -858,19 +843,7 @@ struct LCSpringBoardSettingsPage: View {
         Rectangle()
             .fill(Color.white.opacity(0.10))
             .frame(height: 0.6)
-            .padding(.leading, 56)
-    }
-
-    private func iconBadge(systemImage: String, colors: [Color]) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: systemImage)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundColor(.white)
-        }
-        .frame(width: 28, height: 28)
-        .shadow(color: colors.first?.opacity(0.32) ?? .clear, radius: 4, y: 2)
+            .padding(.leading, 16)
     }
 
     private func navRow(
@@ -885,7 +858,6 @@ struct LCSpringBoardSettingsPage: View {
             action()
         } label: {
             HStack(spacing: 12) {
-                iconBadge(systemImage: icon, colors: colors)
                 Text(title)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(disabled ? secondaryText : primaryText)
@@ -896,7 +868,7 @@ struct LCSpringBoardSettingsPage: View {
                     .foregroundColor(.white.opacity(0.45))
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12.5)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -916,7 +888,6 @@ struct LCSpringBoardSettingsPage: View {
             action()
         } label: {
             HStack(spacing: 12) {
-                iconBadge(systemImage: icon, colors: colors)
                 Text(title)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(isDestructive ? Color(red: 1.0, green: 85/255, blue: 75/255) : primaryText)
@@ -924,7 +895,7 @@ struct LCSpringBoardSettingsPage: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12.5)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -933,7 +904,6 @@ struct LCSpringBoardSettingsPage: View {
     private func linkRow(title: String, icon: String, colors: [Color], action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                iconBadge(systemImage: icon, colors: colors)
                 Text(title)
                     .font(.system(size: 14.5, weight: .medium))
                     .foregroundColor(primaryText)
@@ -944,7 +914,7 @@ struct LCSpringBoardSettingsPage: View {
                     .foregroundColor(.white.opacity(0.45))
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 12.5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -952,7 +922,6 @@ struct LCSpringBoardSettingsPage: View {
 
     private func toggleRow(title: String, icon: String, colors: [Color], isOn: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
-            iconBadge(systemImage: icon, colors: colors)
             Toggle(isOn: isOn) {
                 Text(title)
                     .font(.system(size: 15, weight: .medium))

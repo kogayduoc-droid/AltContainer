@@ -1488,14 +1488,14 @@ public struct MultitaskDockSwiftView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .lcLiquidGlass(
             cornerRadius: corner,
             variant: .regular,
             interactive: dockManager.isCollapsed,
-            accentGlow: !dockManager.isCollapsed,
+            accentGlow: false,
             shadowRadius: 12
         )
-        .animation(.easeInOut(duration: 0.22), value: dockManager.isCollapsed)
     }
 
     /// Original upstream LiveContainer Multitask Dock (verbatim):
