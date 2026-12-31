@@ -169,7 +169,11 @@ final class LCDockStore: ObservableObject {
             return Array(apps.prefix(Self.maxDockApps))
         }
         let byKey = Dictionary(apps.map { (lcHomeAppKey($0), $0) }, uniquingKeysWith: { first, _ in first })
-        return Array(appKeys.compactMap { byKey[$0] }.prefix(Self.maxDockApps))
+        let resolved = Array(appKeys.compactMap { byKey[$0] }.prefix(Self.maxDockApps))
+        if resolved.isEmpty && !apps.isEmpty {
+            return Array(apps.prefix(Self.maxDockApps))
+        }
+        return resolved
     }
 
     func effectiveKeys(from apps: [LCAppModel]) -> [String] {

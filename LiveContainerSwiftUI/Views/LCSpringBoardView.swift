@@ -320,7 +320,7 @@ struct LCSpringBoardView: View {
 
     private var apps: [LCAppModel] {
         var list = sortManager.sortedApps
-        if UserDefaults.sideStoreExist() {
+        if BuiltInSideStoreAppInfo.isAvailable {
             list.insert(Self.builtInSideStoreModel, at: 0)
         }
         return list
@@ -498,10 +498,13 @@ struct LCSpringBoardView: View {
             syncGrid()
             updateDeviceIconAngle()
         }
+        .task {
+            syncGrid()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             updateDeviceIconAngle()
         }
-        .onChange(of: apps.count) { _ in
+        .onChange(of: apps.map(appKey)) { _ in
             syncGrid()
         }
         .onChange(of: folderStore.folders) { _ in
@@ -1898,6 +1901,17 @@ struct LCSpringBoardView: View {
                         }
                     }
                     .id("appicon-\(key)-\(darkModeIcon)")
+            } else if model.appInfo is BuiltInSideStoreAppInfo {
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(red: 139/255, green: 92/255, blue: 246/255), Color(red: 88/255, green: 28/255, blue: 135/255)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Image(systemName: "bag.fill")
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundColor(.white)
+                }
             } else {
                 ZStack {
                     LinearGradient(
