@@ -309,11 +309,22 @@ struct LCSpringBoardView: View {
         }
     }
 
+    private static let builtInSideStoreModel = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
+
     private func appKey(_ model: LCAppModel) -> String {
-        model.appInfo.relativeBundlePath ?? model.bundleIdentifier
+        if model.appInfo is BuiltInSideStoreAppInfo {
+            return "builtinSideStore"
+        }
+        return model.appInfo.relativeBundlePath ?? model.bundleIdentifier
     }
 
-    private var apps: [LCAppModel] { sortManager.sortedApps }
+    private var apps: [LCAppModel] {
+        var list = sortManager.sortedApps
+        if UserDefaults.sideStoreExist() {
+            list.insert(Self.builtInSideStoreModel, at: 0)
+        }
+        return list
+    }
     private var hiddenApps: [LCAppModel] { sortManager.sortedHiddenApps }
 
     private var gridRowCount: Int {
@@ -1623,7 +1634,7 @@ struct LCSpringBoardView: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    if isEditing {
+                    if isEditing && !(model.appInfo is BuiltInSideStoreAppInfo) {
                         Button {
                             Task { await lcUninstallApp(model) }
                         } label: {
@@ -1641,7 +1652,7 @@ struct LCSpringBoardView: View {
                 .padding(.top, 4)
 
                 if !largeIcons {
-                    Text(appCustomizer.displayName(for: model))
+                    Text(model.appInfo is BuiltInSideStoreAppInfo ? "SideStore" : appCustomizer.displayName(for: model))
                         .font(appFont(12, weight: .medium))
                         .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                         .lineLimit(1)
@@ -1653,7 +1664,7 @@ struct LCSpringBoardView: View {
             .contentShape(Rectangle())
         }
         .onTapGesture {
-            guard isEditing, draggingItemId == nil else { return }
+            guard isEditing, draggingItemId == nil, !(model.appInfo is BuiltInSideStoreAppInfo) else { return }
             activeSheet = .appSettings(model)
         }
     }
@@ -1661,21 +1672,24 @@ struct LCSpringBoardView: View {
     // MARK: - Liquid Glass Pop-up Menu Presenters
 
     private func presentAppGlassMenu(for model: LCAppModel, iconSize: CGFloat, rect: CGRect, isDock: Bool) {
+        let isBuiltInSideStore = model.appInfo is BuiltInSideStoreAppInfo
         var actions: [LCGlassMenuAction] = []
 
         actions.append(LCGlassMenuAction(title: "lc.appBanner.run".loc, systemImage: "play.fill") {
             handleAppTap(model, skipContainerPicker: true)
         })
 
-        if #available(iOS 16.1, *) {
-            actions.append(LCGlassMenuAction(title: "lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle") {
-                performLaunch(model, multitaskOverride: true)
+        if !isBuiltInSideStore {
+            if #available(iOS 16.1, *) {
+                actions.append(LCGlassMenuAction(title: "lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle") {
+                    performLaunch(model, multitaskOverride: true)
+                })
+            }
+
+            actions.append(LCGlassMenuAction(title: "lc.tabView.settings".loc, systemImage: "gearshape") {
+                activeSheet = .appSettings(model)
             })
         }
-
-        actions.append(LCGlassMenuAction(title: "lc.tabView.settings".loc, systemImage: "gearshape") {
-            activeSheet = .appSettings(model)
-        })
 
         if isDock {
             if isLandscape {
@@ -1723,9 +1737,11 @@ struct LCSpringBoardView: View {
                     }
                 })
             }
-            actions.append(LCGlassMenuAction(title: "lc.appBanner.uninstall".loc, systemImage: "trash", isDestructive: true, isSeparatorBefore: true) {
-                Task { await lcUninstallApp(model) }
-            })
+            if !isBuiltInSideStore {
+                actions.append(LCGlassMenuAction(title: "lc.appBanner.uninstall".loc, systemImage: "trash", isDestructive: true, isSeparatorBefore: true) {
+                    Task { await lcUninstallApp(model) }
+                })
+            }
         }
 
         let preview = AnyView(
@@ -2232,6 +2248,10 @@ struct LCSpringBoardView: View {
     // MARK: - App Launch & Actions
 
     private func handleAppTap(_ model: LCAppModel, skipContainerPicker: Bool = false) {
+        if model.appInfo is BuiltInSideStoreAppInfo {
+            LCUtils.openSideStore()
+            return
+        }
         if !skipContainerPicker && askContainerOnLaunch && model.uiContainers.count > 1 {
             containerPickerApp = model
             containerPickerShow = true

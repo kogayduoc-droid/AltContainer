@@ -20,7 +20,10 @@ import UIKit
 /// Stable key identifying an app everywhere on the Home Screen (same key as
 /// the existing `LCiOS18CustomAppOrder` drag-to-reorder list).
 func lcHomeAppKey(_ model: LCAppModel) -> String {
-    model.appInfo.relativeBundlePath ?? model.bundleIdentifier
+    if model.appInfo is BuiltInSideStoreAppInfo {
+        return "builtinSideStore"
+    }
+    return model.appInfo.relativeBundlePath ?? model.bundleIdentifier
 }
 
 // MARK: - Home Folders (created by stacking apps)
