@@ -175,10 +175,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with: 
           body: |
-            **Commit:** [${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
-            **Message:** ${{ github.event.head_commit.message }}
-            
-            This is a nightly release [created automatically with GitHub Actions workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}).
+            Bug fixes.
           files: |
             ${{ needs.build.outputs.artifact }}
             ${{ needs.build.outputs.artifact2 }}
@@ -228,20 +225,7 @@ jobs:
           TAG="prerelease-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           TITLE="AltContainer Pre-release @ $(date -u +%Y%m%d) (${GITHUB_SHA::7})"
           cat > prerelease_notes.md <<EOF
-          ## AltContainer Pre-release — unsigned IPA builds
-
-          **Commit:** https://github.com/${GH_REPO}/commit/${GITHUB_SHA}
-          **Workflow run:** ${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}
-
-          New in this pre-release:
-          - Move widgets on the Home Screen (drag in edit mode, or up/down buttons/menu).
-          - Side page-navigation rail (up/down chevrons + vertical page dots) on the right edge.
-          - Bigger iOS-style Dock (Hotbar) holding up to 4 apps in one row; pin apps via long-press -> Add to Dock.
-          - Home Folders: in edit mode, drag an app and hold it over another app (or a folder) to stack them into a folder.
-
-          These IPAs are **unsigned pre-release builds**. Sign with SideStore / AltStore / Feather / ESign before installing:
-          - altcontainer.ipa — standalone build
-          - altcontainer+SideStore.ipa — bundled with SideStore
+          Bug fixes.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ARTIFACT" "$ARTIFACT2" --clobber
