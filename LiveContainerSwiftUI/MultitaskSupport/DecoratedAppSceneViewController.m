@@ -60,24 +60,24 @@
         }
     }];
     
-    UIImage *minimizeImage = [UIImage systemImageNamed:@"minus.circle"];
-    UIImageConfiguration *minimizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
+    UIImage *minimizeImage = [UIImage systemImageNamed:@"minus.circle.fill"];
+    UIImageConfiguration *minimizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:17.5 weight:UIImageSymbolWeightMedium];
     minimizeImage = [minimizeImage imageWithConfiguration:minimizeConfig];
     UIBarButtonItem *minimizeButton = [[UIBarButtonItem alloc] initWithImage:minimizeImage style:UIBarButtonItemStylePlain target:self action:@selector(minimizeWindow)];
-    minimizeButton.tintColor = [UIColor systemYellowColor];
+    minimizeButton.tintColor = [UIColor colorWithRed:1.0 green:0.78 blue:0.18 alpha:1.0];
     
-    NSString *maximizeImageName = _isMaximized ? @"arrow.down.right.and.arrow.up.left.circle" : @"arrow.up.left.and.arrow.down.right.circle";
+    NSString *maximizeImageName = _isMaximized ? @"arrow.down.right.and.arrow.up.left.circle.fill" : @"arrow.up.left.and.arrow.down.right.circle.fill";
     UIImage *maximizeImage = [UIImage systemImageNamed:maximizeImageName];
-    UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
+    UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:17.5 weight:UIImageSymbolWeightMedium];
     maximizeImage = [maximizeImage imageWithConfiguration:maximizeConfig];
     self.maximizeButton = [[UIBarButtonItem alloc] initWithImage:maximizeImage style:UIBarButtonItemStylePlain target:self action:@selector(maximizeWindow)];
-    self.maximizeButton.tintColor = [UIColor systemGreenColor];
+    self.maximizeButton.tintColor = [UIColor colorWithRed:0.19 green:0.82 blue:0.35 alpha:1.0];
     
-    UIImage *closeImage = [UIImage systemImageNamed:@"xmark.circle"];
-    UIImageConfiguration *closeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
+    UIImage *closeImage = [UIImage systemImageNamed:@"xmark.circle.fill"];
+    UIImageConfiguration *closeConfig = [UIImageSymbolConfiguration configurationWithPointSize:17.5 weight:UIImageSymbolWeightMedium];
     closeImage = [closeImage imageWithConfiguration:closeConfig];
     UIBarButtonItem *closeButton = [[UIBarButtonItem alloc] initWithImage:closeImage style:UIBarButtonItemStylePlain target:self action:@selector(closeWindow)];
-    closeButton.tintColor = [UIColor systemRedColor];
+    closeButton.tintColor = [UIColor colorWithRed:1.0 green:0.27 blue:0.23 alpha:1.0];
     
     NSArray *barButtonItems = @[closeButton, self.maximizeButton, minimizeButton];
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"]) {
@@ -88,7 +88,7 @@
     }
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
+        [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-6.0 rightMargin:-2.0];
     });
 
     return self;
@@ -111,15 +111,30 @@
         self.view.frame = frame;
     }
     
-    // Navigation bar
+    // Sleek frosted Liquid Glass navigation bar
     UINavigationBar *navigationBar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width, navBarHeight)];
     navigationBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UINavigationBarAppearance *barAppearance = [[UINavigationBarAppearance alloc] init];
+    [barAppearance configureWithTransparentBackground];
+    barAppearance.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
+    barAppearance.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.55];
+    barAppearance.shadowColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    barAppearance.titleTextAttributes = @{
+        NSForegroundColorAttributeName: [UIColor colorWithWhite:0.97 alpha:1.0],
+        NSFontAttributeName: [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold]
+    };
+    navigationBar.standardAppearance = barAppearance;
+    navigationBar.compactAppearance = barAppearance;
+    navigationBar.scrollEdgeAppearance = barAppearance;
+    navigationBar.translucent = YES;
+
     UINavigationItem *navigationItem = [[UINavigationItem alloc] initWithTitle:self.title];
     navigationBar.items = @[navigationItem];
     
     self.view.axis = UILayoutConstraintAxisVertical;
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.view.layer.cornerRadius = 10;
+    self.view.backgroundColor = [UIColor colorWithWhite:0.07 alpha:0.96];
+    self.view.layer.cornerRadius = _isMaximized ? 0.0 : 22.0;
+    self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.layer.masksToBounds = YES;
 
     self.navigationBar = navigationBar;
@@ -157,8 +172,8 @@
     [self.resizeHandle addGestureRecognizer:resizeGesture];
     [self.view addSubview:self.resizeHandle];
     
-    self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
-    self.view.layer.borderColor = UIColor.secondarySystemBackgroundColor.CGColor;
+    self.view.layer.borderWidth = _isMaximized ? 0.0 : 0.75;
+    self.view.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.20].CGColor;
     
     [self addChildViewController:_appSceneVC];
     [self.view insertSubview:_appSceneVC.view atIndex:0];
@@ -333,7 +348,8 @@
         [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.navigationBar.alpha = 1;
             self.view.frame = newFrame;
-            self.view.layer.borderWidth = 1;
+            self.view.layer.cornerRadius = 22.0;
+            self.view.layer.borderWidth = 0.75;
             self.resizeHandle.alpha = 1;
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
@@ -343,7 +359,7 @@
             self.navigationBar.alpha = 1;
             [self.navigationBar setNeedsLayout];
             [self.view layoutIfNeeded];
-            [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
+            [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-6.0 rightMargin:-2.0];
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 settings.peripheryInsets = UIEdgeInsetsZero;
                 settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;

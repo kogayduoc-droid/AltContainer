@@ -199,6 +199,7 @@ enum LCHostOrientationLock {
             }
         }
     }
+    @Published var isHorizontalExpanded: Bool = false
 
     enum DockPanelMode: Equatable {
         case apps
@@ -206,6 +207,7 @@ enum LCHostOrientationLock {
     }
     @objc public var windowHostingView = VirtualWindowsHostView()
     internal var hostingController: UIHostingController<AnyView>?
+    private var appSwitcherHostingController: UIHostingController<AnyView>?
 
     public struct Constants {
         // MARK: - Layout & Sizing
@@ -413,8 +415,7 @@ enum LCHostOrientationLock {
     }
 
     private var isClassicOriginalDock: Bool {
-        let d = LCUtils.appGroupUserDefault
-        return d.string(forKey: "LCSelectedUIStyle") == "classic" && d.string(forKey: "LCClassicDockStyle") == "old"
+        LCUtils.appGroupUserDefault.string(forKey: "LCSelectedUIStyle") == "classic"
     }
 
     var isClassicOnRightSide: Bool {
@@ -474,6 +475,31 @@ enum LCHostOrientationLock {
             }
         }
 
+        if isHorizontalExpanded {
+            let h: CGFloat = 62
+            let w: CGFloat = min(safe.width, 344)
+            let clampedY = min(max(centerY - h / 2, safe.minY), max(safe.minY, safe.maxY - h))
+            let x: CGFloat
+            switch edge {
+            case .left:
+                x = safe.minX
+            case .right:
+                x = max(safe.minX, safe.maxX - w)
+            case .top, .bottom:
+                x = min(max(centerX - w / 2, safe.minX), max(safe.minX, safe.maxX - w))
+            }
+            let y: CGFloat
+            switch edge {
+            case .top:
+                y = safe.minY
+            case .bottom:
+                y = max(safe.minY, safe.maxY - h)
+            case .left, .right:
+                y = clampedY
+            }
+            return CGRect(x: x, y: y, width: w, height: h)
+        }
+
         let drawerHeight: CGFloat
         if dockPanelMode == .actions && !isActionsBookmarksExpanded {
             drawerHeight = min(318, bounds.height * 0.85)
@@ -514,6 +540,11 @@ enum LCHostOrientationLock {
     var liveDragStartCenter: CGPoint?
     private var popupPanStartCenter: CGPoint?
     private var popupPanGesture: UIPanGestureRecognizer?
+    private var popupLongPressGesture: UILongPressGestureRecognizer?
+    private var longPressStartPoint: CGPoint?
+    private var longPressDidTriggerHorizontal = false
+    private var longPressDidTriggerSwitcher = false
+    private var longPressSwitcherWork: DispatchWorkItem?
 
     func beginLiveDockDrag() {
         guard let hostingController = hostingController, let keyWindow = keyWindow, liveDragStartFrame == nil else { return }
@@ -539,13 +570,92 @@ enum LCHostOrientationLock {
     }
 
     private func installPopupPanGestureIfNeeded() {
-        guard let hostView = hostingController?.view, popupPanGesture == nil else { return }
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePopupPan(_:)))
-        pan.delegate = self
-        pan.maximumNumberOfTouches = 1
-        pan.cancelsTouchesInView = true
-        hostView.addGestureRecognizer(pan)
-        popupPanGesture = pan
+        guard let hostView = hostingController?.view else { return }
+        if popupPanGesture == nil {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePopupPan(_:)))
+            pan.delegate = self
+            pan.maximumNumberOfTouches = 1
+            pan.cancelsTouchesInView = true
+            hostView.addGestureRecognizer(pan)
+            popupPanGesture = pan
+        }
+        if popupLongPressGesture == nil {
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handlePopupLongPress(_:)))
+            longPress.minimumPressDuration = 0.22
+            longPress.allowableMovement = 14
+            longPress.delegate = self
+            longPress.cancelsTouchesInView = true
+            hostView.addGestureRecognizer(longPress)
+            popupLongPressGesture = longPress
+        }
+    }
+
+    @objc private func handlePopupLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard isVisible, isCollapsed, !isClassicOriginalDock,
+              let window = keyWindow else { return }
+
+        let loc = gesture.location(in: window)
+        switch gesture.state {
+        case .began:
+            // Only activates when resting at the edge and held still (zero conflict with immediate drag)
+            cancelLiveDockDrag()
+            longPressStartPoint = loc
+            longPressDidTriggerHorizontal = false
+            longPressDidTriggerSwitcher = false
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+            longPressSwitcherWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.longPressDidTriggerHorizontal, !self.longPressDidTriggerSwitcher else { return }
+                self.longPressDidTriggerSwitcher = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                self.showAppSwitcher()
+            }
+            longPressSwitcherWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+
+        case .changed:
+            guard let start = longPressStartPoint, !longPressDidTriggerHorizontal, !longPressDidTriggerSwitcher else { return }
+            let dx = loc.x - start.x
+            let dy = loc.y - start.y
+            // Hold at edge + swipe LEFT -> expand horizontal dock (đh ngang)
+            if dx < -32 && abs(dx) > abs(dy) * 1.25 {
+                longPressSwitcherWork?.cancel()
+                longPressSwitcherWork = nil
+                longPressDidTriggerHorizontal = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                expandDock(horizontal: true)
+            } else if dy < -32 && abs(dy) > abs(dx) * 1.25 {
+                // Hold + swipe UP -> switch to previous running app
+                longPressSwitcherWork?.cancel()
+                longPressSwitcherWork = nil
+                longPressDidTriggerHorizontal = true
+                quickSwitchRunningApp(direction: -1)
+            } else if dy > 32 && abs(dy) > abs(dx) * 1.25 {
+                // Hold + swipe DOWN -> switch to next running app
+                longPressSwitcherWork?.cancel()
+                longPressSwitcherWork = nil
+                longPressDidTriggerHorizontal = true
+                quickSwitchRunningApp(direction: 1)
+            }
+
+        case .ended:
+            longPressSwitcherWork?.cancel()
+            longPressSwitcherWork = nil
+            if !longPressDidTriggerHorizontal && !longPressDidTriggerSwitcher {
+                longPressDidTriggerSwitcher = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                showAppSwitcher()
+            }
+            longPressStartPoint = nil
+
+        case .cancelled, .failed:
+            longPressSwitcherWork?.cancel()
+            longPressSwitcherWork = nil
+            longPressStartPoint = nil
+        default:
+            break
+        }
     }
 
     @objc private func handlePopupPan(_ gesture: UIPanGestureRecognizer) {
@@ -723,14 +833,14 @@ enum LCHostOrientationLock {
     }
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === popupPanGesture {
+        if gestureRecognizer === popupPanGesture || gestureRecognizer === popupLongPressGesture {
             return isVisible && isCollapsed && !isClassicOriginalDock
         }
         return true
     }
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gestureRecognizer === popupPanGesture {
+        if gestureRecognizer === popupPanGesture || gestureRecognizer === popupLongPressGesture {
             return isVisible && isCollapsed && !isClassicOriginalDock
         }
         if gestureRecognizer === rightEdgePanGesture {
@@ -754,7 +864,7 @@ enum LCHostOrientationLock {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        if gestureRecognizer === popupPanGesture {
+        if gestureRecognizer === popupPanGesture || gestureRecognizer === popupLongPressGesture {
             return false
         }
         // Edge-pan gestures must NEVER scroll/swipe the Home Screen or background apps underneath!
@@ -816,11 +926,11 @@ enum LCHostOrientationLock {
         hostingController.view.clipsToBounds = false
         if animated {
             UIView.animate(
-                withDuration: 0.34,
+                withDuration: 0.25,
                 delay: 0,
-                usingSpringWithDamping: 0.84,
-                initialSpringVelocity: 0.25,
-                options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
+                usingSpringWithDamping: 0.86,
+                initialSpringVelocity: 0.45,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
             ) {
                 hostingController.view.frame = newFrame
                 hostingController.view.layoutIfNeeded()
@@ -1276,29 +1386,108 @@ enum LCHostOrientationLock {
     }
     
     @objc public func toggleDockCollapse() {
-        DispatchQueue.main.async {
-            self.isCollapsed.toggle()
-            self.refreshActiveStates()
-            self.updateDockFrame()
+        setDockCollapsed(!isCollapsed)
+    }
+
+    func expandDock(horizontal: Bool) {
+        let work = {
+            self.isHorizontalExpanded = horizontal
+            self.isCollapsed = false
+            self.activeStateVersion &+= 1
+            self.updateDockFrame(animated: true)
             self.notifyDockCollapseChanged()
         }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
     @objc public func setDockCollapsed(_ collapsed: Bool) {
-        DispatchQueue.main.async {
+        let work = {
             guard self.isCollapsed != collapsed else { return }
             self.isCollapsed = collapsed
             if collapsed {
+                self.isHorizontalExpanded = false
                 self.isActionsBookmarksExpanded = false
             }
-            self.refreshActiveStates()
-            self.updateDockFrame()
+            self.activeStateVersion &+= 1
+            self.updateDockFrame(animated: true)
             self.notifyDockCollapseChanged()
         }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
-    
+
+    /// Switch to previous (-1) or next (+1) running app (used by double-tap and hold+swipe up/down).
+    func quickSwitchRunningApp(direction: Int = 1) {
+        guard !apps.isEmpty else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if apps.count == 1, let only = apps.first {
+            if isAppActive(only) {
+                minimizeMultitaskWindow(uuid: only.appUUID)
+            } else {
+                _ = bringMultitaskViewToFront(uuid: only.appUUID, from: nil)
+                refreshActiveStates()
+            }
+            return
+        }
+        if let activeIdx = apps.firstIndex(where: { isAppActive($0) }) {
+            let count = apps.count
+            let nextIdx = ((activeIdx + direction) % count + count) % count
+            let nextApp = apps[nextIdx]
+            _ = bringMultitaskViewToFront(uuid: nextApp.appUUID, from: nil)
+            refreshActiveStates()
+        } else {
+            let target = direction < 0 ? apps.last : apps.first
+            if let target {
+                _ = bringMultitaskViewToFront(uuid: target.appUUID, from: nil)
+                refreshActiveStates()
+            }
+        }
+    }
+
+    /// Long-press on the floating dock button: present the redesigned Liquid Glass Multitask App Switcher overlay.
+    func showAppSwitcher() {
+        guard let window = keyWindow else { return }
+        if appSwitcherHostingController != nil {
+            hideAppSwitcher()
+            return
+        }
+        if !isCollapsed {
+            setDockCollapsed(true)
+        }
+        let overlay = AnyView(
+            LCFloatingAppSwitcherOverlay(onDismiss: { [weak self] in
+                self?.hideAppSwitcher()
+            })
+            .environmentObject(self)
+        )
+        let hc = UIHostingController(rootView: overlay)
+        hc.view.backgroundColor = .clear
+        hc.view.frame = window.bounds
+        hc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        hc.view.alpha = 0
+        window.addSubview(hc.view)
+        if let dockView = hostingController?.view {
+            window.bringSubviewToFront(dockView)
+        }
+        appSwitcherHostingController = hc
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            hc.view.alpha = 1
+        }
+    }
+
+    func hideAppSwitcher() {
+        guard let hc = appSwitcherHostingController else { return }
+        appSwitcherHostingController = nil
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            hc.view.alpha = 0
+        } completion: { _ in
+            hc.view.removeFromSuperview()
+        }
+    }
+
     @objc public func notifyDockCollapseChanged() {
-        self.updateDockFrame()
         // find fullscreen apps and hide its UINavigationBar
         self.apps.forEach { app in
             if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController, vc.isMaximized {
@@ -1355,9 +1544,10 @@ public struct MultitaskDockSwiftView: View {
     /// (but still visible) when idle.
     @State private var handleLit = true
     @State private var handleDimWork: DispatchWorkItem?
+    @State private var pendingSingleTapWork: DispatchWorkItem?
 
     private var useClassicOldDock: Bool {
-        uiStyle == "classic" && classicDockStyle == "old"
+        uiStyle == "classic"
     }
 
     enum AppRunState {
@@ -1450,18 +1640,18 @@ public struct MultitaskDockSwiftView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: dockManager.isCollapsed)
-        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dockManager.apps.count)
         .onAppear { rotationLocked = LCHostOrientationLock.isLocked }
     }
 
-    /// Single continuous dark frosted pill that smoothly elongates vertically from
-    /// 44x44 circle -> tall vertical drawer (and shrinks back) with zero square border!
+    /// Single continuous dark frosted pill driven by UIKit frame spring (zero double-animation delay).
     private var unifiedElongatingDockView: some View {
         let corner: CGFloat = 22
         return ZStack {
             if dockManager.isCollapsed {
                 collapsedSideHandleBar
+                    .transition(.opacity)
+            } else if dockManager.isHorizontalExpanded {
+                expandedHorizontalDrawerBar
                     .transition(.opacity)
             } else {
                 expandedVerticalDrawerBar
@@ -1476,7 +1666,8 @@ public struct MultitaskDockSwiftView: View {
                 .strokeBorder(Color.white.opacity(dockManager.isCollapsed ? 0.32 : 0.26), lineWidth: 0.8)
         }
         .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
-        .animation(.easeInOut(duration: 0.22), value: dockManager.isCollapsed)
+        .animation(.easeOut(duration: 0.14), value: dockManager.isCollapsed)
+        .animation(.easeOut(duration: 0.14), value: dockManager.isHorizontalExpanded)
     }
 
     /// Original upstream LiveContainer Multitask Dock (verbatim):
@@ -1636,7 +1827,12 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// Always-visible floating pop-up icon inside the continuous 44x44 circle.
-    /// Tap to expand; drag freely anywhere via UIPanGestureRecognizer and release to snap flush to any of the 4 screen edges (like iOS AssistiveTouch).
+    /// - 1 tap: expand Vertical Dock (đh dọc)
+    /// - 2 taps: quick-switch between running apps
+    /// - Immediate drag: move freely & snap to any of the 4 edges
+    /// - Hold at edge: open Multitask App Switcher (đa nhiệm)
+    /// - Hold at edge + swipe left: expand Horizontal Dock (đh ngang)
+    /// - Hold at edge + swipe up / down: switch to previous / next app
     private var collapsedSideHandleBar: some View {
         let hasActiveApp = dockManager.apps.contains { dockManager.isAppActive($0) }
         return ZStack(alignment: .topTrailing) {
@@ -1658,9 +1854,64 @@ public struct MultitaskDockSwiftView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            dockManager.setDockCollapsed(false)
+            if let pending = pendingSingleTapWork {
+                pending.cancel()
+                pendingSingleTapWork = nil
+                dockManager.quickSwitchRunningApp(direction: 1)
+            } else {
+                let work = DispatchWorkItem {
+                    pendingSingleTapWork = nil
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    dockManager.expandDock(horizontal: false)
+                }
+                pendingSingleTapWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.17, execute: work)
+            }
         }
+    }
+
+    /// Expanded horizontal floating dock (đh ngang) triggered by Hold + Swipe Left from the edge.
+    private var expandedHorizontalDrawerBar: some View {
+        let entries = drawerEntries
+        return HStack(spacing: 8) {
+            // Quick Multitask Switcher button
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                dockManager.showAppSwitcher()
+            } label: {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.90))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(entries) { entry in
+                        drawerAppRow(entry)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                dockManager.setDockCollapsed(true)
+            } label: {
+                Image(systemName: "chevron.compact.right")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.75))
+                    .frame(width: 24, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Expanded vertical drawer content inside the continuous elongating capsule.
@@ -2194,6 +2445,213 @@ struct LoadingIconView: View {
             ProgressView()
                 .progressViewStyle(CircularProgressViewStyle(tint: .white))
                 .scaleEffect(0.9)
+        }
+    }
+}
+
+// MARK: - Redesigned Liquid Glass Multitask App Switcher (Long-press on Floating Dock)
+
+@available(iOS 16.0, *)
+private struct LCFloatingAppSwitcherOverlay: View {
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.46))
+                .ignoresSafeArea()
+                .onTapGesture { onDismiss() }
+
+            VStack(spacing: 18) {
+                // Header bar
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lcUI("multitask"))
+                            .font(lcAppFont(size: 22, weight: .bold))
+                            .foregroundColor(.white)
+                        Text("\(dockManager.apps.count) \(lcUI("status_popups"))")
+                            .font(lcAppFont(size: 12.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.62))
+                    }
+
+                    Spacer()
+
+                    if !dockManager.apps.isEmpty {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            dockManager.minimizeAllWindows()
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "rectangle.stack.badge.minus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                            dockManager.closeAllWindows()
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Color(red: 1.0, green: 69/255, blue: 58/255))
+                                .frame(width: 34, height: 34)
+                                .background(Color.red.opacity(0.18), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        onDismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.16), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 56)
+
+                Spacer(minLength: 10)
+
+                if dockManager.apps.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "rectangle.stack")
+                            .font(.system(size: 38, weight: .light))
+                            .foregroundColor(.white.opacity(0.45))
+                        Text(lcUI("no_apps_found"))
+                            .font(lcAppFont(size: 15, weight: .medium))
+                            .foregroundColor(.white.opacity(0.65))
+                    }
+                    .padding(32)
+                    .lcLiquidGlass(cornerRadius: 24, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 16)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 16) {
+                            ForEach(dockManager.apps) { app in
+                                switcherCard(for: app)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 10)
+                    }
+                }
+
+                Spacer(minLength: 24)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func switcherCard(for app: DockAppModel) -> some View {
+        let isActive = dockManager.isAppActive(app)
+        let uiImg = app.appInfo?.iconIsDarkIcon(darkModeIcon)
+
+        return VStack(spacing: 0) {
+            // Card top bar
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(isActive ? Color(red: 48/255, green: 209/255, blue: 88/255) : Color(red: 255/255, green: 159/255, blue: 10/255))
+                    .frame(width: 8, height: 8)
+                Text(isActive ? lcUI("show_popup") : lcUI("minimize_popup"))
+                    .font(lcAppFont(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.75))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    dockManager.closeMultitaskWindow(uuid: app.appUUID)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(Color(red: 1.0, green: 69/255, blue: 58/255))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+
+            Spacer(minLength: 14)
+
+            // App icon + name
+            Group {
+                if let uiImg {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        Color.white.opacity(0.14)
+                        Image(systemName: "app.fill")
+                            .font(.system(size: 32))
+                            .foregroundColor(.white.opacity(0.75))
+                    }
+                }
+            }
+            .frame(width: 74, height: 74)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: .black.opacity(0.40), radius: 12, y: 5)
+
+            Text(app.appName)
+                .font(lcAppFont(size: 15.5, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .padding(.top, 12)
+                .padding(.horizontal, 12)
+
+            Spacer(minLength: 16)
+
+            // Bottom quick action bar
+            HStack(spacing: 8) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: nil)
+                    dockManager.refreshActiveStates()
+                    onDismiss()
+                } label: {
+                    Text("lc.appBanner.run".loc)
+                        .font(lcAppFont(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background(Color.accentColor.opacity(0.85), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                if isActive {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        dockManager.minimizeMultitaskWindow(uuid: app.appUUID)
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+        .frame(width: 196, height: 256)
+        .lcLiquidGlass(cornerRadius: 24, variant: .regular, interactive: true, accentGlow: isActive, shadowRadius: 18)
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onTapGesture {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: nil)
+            dockManager.refreshActiveStates()
+            onDismiss()
         }
     }
 }
