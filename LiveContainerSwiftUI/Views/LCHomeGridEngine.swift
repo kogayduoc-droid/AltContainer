@@ -100,8 +100,8 @@ final class LCHomeGridStore: ObservableObject {
             guard seen.insert(p.id).inserted else { continue }
             if let wid = p.widgetId {
                 guard let w = widgetById[wid] else { continue }
-                p.colSpan = min(cols, w.size == .medium ? 4 : 2)
-                p.rowSpan = min(rows, 2)
+                p.colSpan = min(cols, w.size.colSpan)
+                p.rowSpan = min(rows, w.size.rowSpan)
             } else if let fid = p.folderId {
                 guard validFolderIds.contains(fid) else { continue }
                 p.colSpan = 1
@@ -140,8 +140,8 @@ final class LCHomeGridStore: ObservableObject {
         for w in widgets {
             let id = "w:\(w.id)"
             guard seen.insert(id).inserted else { continue }
-            let cs = min(cols, w.size == .medium ? 4 : 2)
-            let rs = min(rows, 2)
+            let cs = min(cols, w.size.colSpan)
+            let rs = min(rows, w.size.rowSpan)
             let free = findFreeSlot(colSpan: cs, rowSpan: rs, preferredPage: 0, in: next, cols: cols, rows: rows)
             next.append(LCHomePlacement(id: id, page: free.page, col: free.col, row: free.row, colSpan: cs, rowSpan: rs))
         }

@@ -352,7 +352,12 @@ class LCAppModel: ObservableObject, Hashable {
         jitNeeded = false
 #endif
         if jitNeeded {
-            let jitEnabler = JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) ?? .SideJITServer
+            let jitEnabler: JITEnablerType = {
+                if LCUtils.appGroupUserDefault.object(forKey: "LCJITEnablerType") == nil {
+                    return .BuiltIn
+                }
+                return JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) ?? .BuiltIn
+            }()
             let scriptData = (jitLaunchScriptJs?.isEmpty == false) ? jitLaunchScriptJs : nil
 
             // On iOS 26+ (TXM), Built-in JIT requires a separate LiveProcess so AltContainer can stay

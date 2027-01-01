@@ -19,6 +19,9 @@ struct LCTabView: View {
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
     @AppStorage("LCSelectedUIStyle", store: LCUtils.appGroupUserDefault) private var uiStyle: String = "ios18"
+    @AppStorage("LCiOS18FontStyle", store: LCUtils.appGroupUserDefault) private var fontStyle: String = "default"
+    @AppStorage("LCiOS18FontScale", store: LCUtils.appGroupUserDefault) private var fontScale: Double = 1.0
+    @State private var isAutoEnablingJIT = false
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
@@ -110,6 +113,7 @@ struct LCTabView: View {
                 .navigationBarTitleDisplayMode(.inline)
             }
         }
+        .environment(\.font, lcAppFont(size: 16, styleRaw: fontStyle, scale: fontScale))
         .task {
             closeDuplicatedWindow()
             checkLastLaunchError()
@@ -117,10 +121,16 @@ struct LCTabView: View {
             checkAndSaveBundleId()
             checkGetTaskAllow()
             checkPrivateContainerBookmark()
+            autoEnableBuiltInJITIfReady()
             if #available(iOS 16.0, *) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     MultitaskDockManager.shared.showDock()
                 }
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                autoEnableBuiltInJITIfReady()
             }
         }
         .onReceive(pub) { out in
@@ -133,6 +143,42 @@ struct LCTabView: View {
         .onOpenURL { url in
             dispatchURL(url: url)
         }
+    }
+
+    private func autoEnableBuiltInJITIfReady() {
+#if targetEnvironment(simulator)
+        return
+#else
+        let defaults = LCUtils.appGroupUserDefault
+        let autoEnabled = defaults.object(forKey: "LCBuiltInJITAutoEnable") as? Bool ?? true
+        guard autoEnabled else { return }
+
+        let jitEnabler: JITEnablerType = {
+            if defaults.object(forKey: "LCJITEnablerType") == nil {
+                return .BuiltIn
+            }
+            return JITEnablerType(rawValue: defaults.integer(forKey: "LCJITEnablerType")) ?? .BuiltIn
+        }()
+        guard jitEnabler == .BuiltIn else { return }
+        guard LCBuiltInPairingStore.shared.hasPairingFile else { return }
+        guard !LCBuiltInJITEngine.isJITEnabledOnSelf(), !isAutoEnablingJIT else { return }
+
+        isAutoEnablingJIT = true
+        Task.detached(priority: .utility) {
+            defer {
+                Task { @MainActor in
+                    isAutoEnablingJIT = false
+                }
+            }
+            do {
+                _ = try await LCBuiltInJITEngine.shared.enableJITForSelf { msg in
+                    NSLog("[AltContainerJIT Auto] %@", msg)
+                }
+            } catch {
+                NSLog("[AltContainerJIT Auto] Skipped: %@", error.localizedDescription)
+            }
+        }
+#endif
     }
     
     func dispatchURL(url: URL) {

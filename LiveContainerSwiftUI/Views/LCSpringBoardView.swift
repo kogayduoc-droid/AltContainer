@@ -213,6 +213,7 @@ struct LCSpringBoardView: View {
     @State private var stackHoverSince: Date? = nil
     @State private var edgeFlipDir: Int = 0
     @State private var edgeFlipSince: Date? = nil
+    @State private var edgeFlipWorkItem: DispatchWorkItem? = nil
     @State private var lastEdgeFlipAt: Date = .distantPast
     @State private var dragExtraPage: Bool = false
 
@@ -392,9 +393,7 @@ struct LCSpringBoardView: View {
                 .allowsHitTesting(false)
                 .animation(.easeInOut(duration: 0.36), value: page)
 
-            VStack(spacing: 0) {
-                topBar
-
+            Group {
                 if isLandscape {
                     ZStack(alignment: .leading) {
                         TabView(selection: $page) {
@@ -421,9 +420,7 @@ struct LCSpringBoardView: View {
 
                         leftLandscapeDock
                             .opacity(page >= 0 && page < homePageCount ? 1 : 0)
-                            .offset(x: page >= 0 && page < homePageCount ? 0 : -110)
                             .allowsHitTesting(page >= 0 && page < homePageCount)
-                            .animation(.easeOut(duration: 0.24), value: page)
                     }
                 } else {
                     ZStack(alignment: .bottom) {
@@ -451,11 +448,12 @@ struct LCSpringBoardView: View {
 
                         bottomArea
                             .opacity(page >= 0 && page < homePageCount ? 1 : 0)
-                            .offset(y: page >= 0 && page < homePageCount ? 0 : 28)
                             .allowsHitTesting(page >= 0 && page < homePageCount)
-                            .animation(.easeOut(duration: 0.22), value: page)
                     }
                 }
+            }
+            .overlay(alignment: .top) {
+                topBar
             }
 
             if let folderTitle = expandedLibraryTitle {
@@ -474,7 +472,7 @@ struct LCSpringBoardView: View {
             if let toastMessage {
                 VStack {
                     Text(toastMessage)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(appFont(13, weight: .semibold))
                         .foregroundColor(.primary)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 9)
@@ -792,7 +790,7 @@ struct LCSpringBoardView: View {
         let cols = columnCount
         let rows = gridRowCount
         let padX: CGFloat = isWideLayout ? 32 : 18
-        let padTop: CGFloat = isCompactLandscape ? 6 : 10
+        let padTop: CGFloat = isCompactLandscape ? 12 : 44
         let padBottom: CGFloat = isLandscape ? 8 : 158
         let colGap: CGFloat = isCompactLandscape ? 10 : (isWideLayout ? 18 : 12)
         let rowGap: CGFloat = isCompactLandscape ? 8 : (isWideLayout ? 14 : 10)
@@ -830,7 +828,7 @@ struct LCSpringBoardView: View {
                         }
                     }
 
-                // All placed items (apps, folders, small 2x2 & medium 4x2 widgets/GIFs)
+                // All placed items (apps, folders, 2x2, 4x2, 2x4, and 4x4 widgets/GIFs)
                 ForEach(pagePlacements) { placement in
                     let rect = gridCellRect(col: placement.col, row: placement.row, colSpan: placement.colSpan, rowSpan: placement.rowSpan, padX: padX, padTop: padTop, cellW: cellW, cellH: cellH, colGap: colGap, rowGap: rowGap)
                     let isDragged = (draggingItemId == placement.id)
@@ -838,10 +836,14 @@ struct LCSpringBoardView: View {
                     let posX = isDragged ? (dragFingerPos.x + dragAnchorOffset.width) : rect.midX
                     let posY = isDragged ? (dragFingerPos.y + dragAnchorOffset.height) : rect.midY
                     let hashIdx = abs(placement.id.hashValue)
-                    // Match 2x2 (1:1 square) and 4x2 (2:1) widget aspect ratio cleanly with LCMediaWidgetAdjustView
-                    let widgetExactH: CGFloat = placement.colSpan <= 2
-                        ? min(rect.height, rect.width)
-                        : min(rect.height, rect.width * 0.5)
+                    let widgetExactH: CGFloat = {
+                        if placement.rowSpan >= 4 {
+                            return placement.colSpan >= 4 ? min(rect.height, rect.width) : rect.height
+                        }
+                        return placement.colSpan <= 2
+                            ? min(rect.height, rect.width)
+                            : min(rect.height, rect.width * 0.5)
+                    }()
 
                     Group {
                         if let wid = placement.widgetId, let widget = widgetById[wid] {
@@ -968,66 +970,88 @@ struct LCSpringBoardView: View {
         let itemCenterX = value.location.x + dragAnchorOffset.width
         let itemCenterY = value.location.y + dragAnchorOffset.height
 
-        // Smooth edge-drag page flip (0.42s hold + 0.75s cooldown, deferred save prevents stutter)
-        let edgeZone: CGFloat = 36
+        // Reliable edge-drag page flip: detects BOTH finger edge and dragged item edge,
+        // and uses a real DispatchWorkItem timer so holding still at the edge ALWAYS flips.
+        let edgeZone: CGFloat = 44
+        let itemRightEdge = itemCenterX + rect.width * 0.42
+        let itemLeftEdge = itemCenterX - rect.width * 0.42
         let now = Date()
-        let canFlip = now.timeIntervalSince(lastEdgeFlipAt) >= 0.75
-        if canFlip && value.location.x > pageWidth - edgeZone {
+        let canFlip = now.timeIntervalSince(lastEdgeFlipAt) >= 0.70
+
+        let nearRightEdge = canFlip && (value.location.x > pageWidth - edgeZone || itemRightEdge > pageWidth - 8)
+        let nearLeftEdge = canFlip && pageIndex > 0 && (value.location.x < edgeZone || itemLeftEdge < 8)
+
+        if nearRightEdge {
             if edgeFlipDir != 1 {
+                edgeFlipWorkItem?.cancel()
                 edgeFlipDir = 1
                 edgeFlipSince = now
-            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.42 {
+                let targetId = placement.id
                 let nextPage = pageIndex + 1
-                if nextPage >= gridStore.pageCount {
-                    dragExtraPage = true
-                }
-                lastEdgeFlipAt = now
-                edgeFlipDir = 0
-                edgeFlipSince = nil
-                let targetCol = 0
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                gridStore.move(id: placement.id, toPage: nextPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: false)
-                draggingItemId = nil
-                dragTiltAngle = 0
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 0.26)) {
-                        page = min(nextPage, max(0, gridStore.pageCount - 1))
+                let work = DispatchWorkItem {
+                    guard draggingItemId == targetId, edgeFlipDir == 1 else { return }
+                    if nextPage >= gridStore.pageCount {
+                        dragExtraPage = true
                     }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                        dragExtraPage = false
-                        gridStore.save()
+                    lastEdgeFlipAt = Date()
+                    edgeFlipDir = 0
+                    edgeFlipSince = nil
+                    edgeFlipWorkItem = nil
+                    gridStore.move(id: targetId, toPage: nextPage, col: 0, row: targetRow, cols: cols, rows: rows, persist: false)
+                    draggingItemId = nil
+                    dragTiltAngle = 0
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    DispatchQueue.main.async {
+                        withAnimation(.easeInOut(duration: 0.26)) {
+                            page = min(nextPage, max(0, gridStore.pageCount - 1))
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                            dragExtraPage = false
+                            gridStore.save()
+                        }
                     }
                 }
-                return
+                edgeFlipWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
             }
-        } else if canFlip && value.location.x < edgeZone && pageIndex > 0 {
+            return
+        } else if nearLeftEdge {
             if edgeFlipDir != -1 {
+                edgeFlipWorkItem?.cancel()
                 edgeFlipDir = -1
                 edgeFlipSince = now
-            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.42 {
+                let targetId = placement.id
                 let prevPage = pageIndex - 1
-                lastEdgeFlipAt = now
-                edgeFlipDir = 0
-                edgeFlipSince = nil
                 let targetCol = max(0, cols - placement.colSpan)
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                gridStore.move(id: placement.id, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: false)
-                draggingItemId = nil
-                dragTiltAngle = 0
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 0.26)) {
-                        page = prevPage
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                        dragExtraPage = false
-                        gridStore.save()
+                let work = DispatchWorkItem {
+                    guard draggingItemId == targetId, edgeFlipDir == -1 else { return }
+                    lastEdgeFlipAt = Date()
+                    edgeFlipDir = 0
+                    edgeFlipSince = nil
+                    edgeFlipWorkItem = nil
+                    gridStore.move(id: targetId, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: false)
+                    draggingItemId = nil
+                    dragTiltAngle = 0
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    DispatchQueue.main.async {
+                        withAnimation(.easeInOut(duration: 0.26)) {
+                            page = prevPage
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                            dragExtraPage = false
+                            gridStore.save()
+                        }
                     }
                 }
-                return
+                edgeFlipWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
             }
-        } else {
+            return
+        } else if edgeFlipDir != 0 {
+            edgeFlipWorkItem?.cancel()
+            edgeFlipWorkItem = nil
             edgeFlipDir = 0
             edgeFlipSince = nil
         }
@@ -1110,6 +1134,9 @@ struct LCSpringBoardView: View {
         cols: Int,
         rows: Int
     ) {
+        edgeFlipWorkItem?.cancel()
+        edgeFlipWorkItem = nil
+
         let hoveredStackId = stackTargetId
         let livePlacement = gridStore.placement(id: placementId)
 
@@ -1178,6 +1205,13 @@ struct LCSpringBoardView: View {
                 isEditing: isEditing,
                 jiggleAngle: angle,
                 exactHeight: exactHeight,
+                onResize: {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                        widgetStore.setWidgetSize(id: w.id, size: w.size.nextSize)
+                        syncGrid()
+                    }
+                },
                 onRemove: {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                         widgetStore.removeWidget(id: w.id)
@@ -1323,7 +1357,7 @@ struct LCSpringBoardView: View {
             .buttonStyle(.plain)
 
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .font(appFont(13, weight: .medium))
                 .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
                 .lineLimit(1)
                 .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 2, y: 1)
@@ -1400,7 +1434,7 @@ struct LCSpringBoardView: View {
                                             .foregroundColor(.white.opacity(0.92))
                                         if !hiddenApps.isEmpty {
                                             Text("\(hiddenApps.count)")
-                                                .font(.system(size: 11, weight: .bold))
+                                                .font(appFont(11, weight: .bold))
                                                 .foregroundColor(.white.opacity(0.88))
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 2)
@@ -1425,7 +1459,7 @@ struct LCSpringBoardView: View {
                 Image(systemName: sharedModel.isHiddenAppUnlocked ? "lock.open.fill" : "lock.fill")
                     .font(.system(size: 10, weight: .semibold))
                 Text(lcUI("hidden_folder"))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(appFont(13, weight: .medium))
             }
             .foregroundColor(useDarkLabels ? Color(red: 15/255, green: 23/255, blue: 42/255) : .white)
             .shadow(color: useDarkLabels ? .clear : .black.opacity(0.45), radius: 2, y: 1)
@@ -1448,7 +1482,7 @@ struct LCSpringBoardView: View {
             VStack(spacing: 18) {
                 HStack(spacing: 8) {
                     Text(title)
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .font(appFont(24, weight: .bold))
                         .foregroundColor(.white)
 
                     if let folderId = expandedFolderId, let folder = folderStore.folder(id: folderId) {
@@ -1466,7 +1500,7 @@ struct LCSpringBoardView: View {
 
                 if folderApps.isEmpty {
                     Text(lcUI("no_hidden_apps"))
-                        .font(.system(size: 14, weight: .medium))
+                        .font(appFont(14, weight: .medium))
                         .foregroundColor(.white.opacity(0.7))
                         .padding(.vertical, 40)
                 } else {
@@ -1629,7 +1663,7 @@ struct LCSpringBoardView: View {
 
                     if !isEditing && model.uiContainers.count > 1 {
                         Text("\(model.uiContainers.count)")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(appFont(10, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 5)
                             .frame(minWidth: 18, minHeight: 18)
@@ -1892,7 +1926,7 @@ struct LCSpringBoardView: View {
                         endPoint: .bottomTrailing
                     )
                     Text(String(appCustomizer.displayName(for: model).prefix(2)).uppercased())
-                        .font(.system(size: size * 0.32, weight: .bold))
+                        .font(appFont(size * 0.32, weight: .bold))
                         .foregroundColor(.white)
                 }
             }
@@ -1935,7 +1969,7 @@ struct LCSpringBoardView: View {
             }
             if model.uiIs32bit {
                 Text("32")
-                    .font(.system(size: 8, weight: .black))
+                    .font(appFont(8, weight: .black))
                     .foregroundColor(.white)
                     .frame(width: 17, height: 17)
                     .background(Color.blue, in: Circle())
@@ -2102,7 +2136,7 @@ struct LCSpringBoardView: View {
                         closeSpotlight()
                     } label: {
                         Text("lc.common.cancel".loc)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(appFont(13.5, weight: .semibold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 14)
                             .frame(height: 36)
@@ -2115,7 +2149,7 @@ struct LCSpringBoardView: View {
                     VStack(spacing: 0) {
                         if spotlightResults.isEmpty {
                             Text(lcUI("no_apps_found"))
-                                .font(.system(size: 14))
+                                .font(appFont(14))
                                 .foregroundColor(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 28)
@@ -2129,11 +2163,11 @@ struct LCSpringBoardView: View {
                                         styledAppIcon(app, size: 38)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(app.appInfo.displayName() ?? app.displayName)
-                                                .font(.system(size: 15, weight: .semibold))
+                                                .font(appFont(15, weight: .semibold))
                                                 .foregroundColor(.primary)
                                                 .lineLimit(1)
                                             Text(app.appInfo.bundleIdentifier() ?? "")
-                                                .font(.system(size: 12))
+                                                .font(appFont(12))
                                                 .foregroundColor(.secondary)
                                                 .lineLimit(1)
                                         }
@@ -2567,7 +2601,7 @@ struct LCiOS18CustomizeSheet: View {
                         Button(lcUI("done")) {
                             dismiss()
                         }
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(appFont(16, weight: .semibold))
                     }
                 }
         }

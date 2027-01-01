@@ -67,7 +67,7 @@ struct LCSpringBoardSettingsPage: View {
 
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) private var sideJITServerAddress: String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) private var deviceUDID: String = ""
-    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) private var jitEnabler: JITEnablerType = .SideJITServer
+    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) private var jitEnabler: JITEnablerType = .BuiltIn
 
     @AppStorage("LCLoadTweaksToSelf") private var injectToLCItelf = false
     @AppStorage("LCIgnoreJITOnLaunch") private var ignoreJITOnLaunch = false
@@ -494,7 +494,7 @@ struct LCSpringBoardSettingsPage: View {
         glassSection(title: lcUI("settings_jit_emu"), footer: "lc.settings.JitDesc".loc) {
             HStack(spacing: 12) {
                 Text("lc.settings.jitEnabler".loc)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(appFont(15, weight: .medium))
                     .foregroundColor(primaryText)
                 Spacer(minLength: 8)
                 Menu {
@@ -512,7 +512,7 @@ struct LCSpringBoardSettingsPage: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(jitEnabler.displayName)
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(appFont(13.5, weight: .medium))
                             .lineLimit(1)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.system(size: 10, weight: .bold))
@@ -530,14 +530,14 @@ struct LCSpringBoardSettingsPage: View {
                 cardDivider
                 HStack(spacing: 12) {
                     Text("lc.settings.JitAddress".loc)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(appFont(15, weight: .medium))
                         .foregroundColor(primaryText)
                     Spacer(minLength: 8)
                     TextField(
                         jitEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172",
                         text: $sideJITServerAddress
                     )
-                    .font(.system(size: 14))
+                    .font(appFont(14))
                     .foregroundColor(primaryText)
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never)
@@ -551,11 +551,11 @@ struct LCSpringBoardSettingsPage: View {
                 cardDivider
                 HStack(spacing: 12) {
                     Text("lc.settings.JitUDID".loc)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(appFont(15, weight: .medium))
                         .foregroundColor(primaryText)
                     Spacer(minLength: 8)
                     TextField("UDID", text: $deviceUDID)
-                        .font(.system(size: 14))
+                        .font(appFont(14))
                         .foregroundColor(primaryText)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
@@ -578,7 +578,7 @@ struct LCSpringBoardSettingsPage: View {
                 cardDivider
                 HStack(spacing: 12) {
                     Text("lc.settings.selected32BitEmulator".loc)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(appFont(15, weight: .medium))
                         .foregroundColor(primaryText)
                     Spacer(minLength: 8)
                     Menu {
@@ -596,7 +596,7 @@ struct LCSpringBoardSettingsPage: View {
                             .appInfo.displayName() ?? "lc.common.none".loc
                         HStack(spacing: 4) {
                             Text(selectedName)
-                                .font(.system(size: 13.5, weight: .medium))
+                                .font(appFont(13.5, weight: .medium))
                                 .lineLimit(1)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.system(size: 10, weight: .bold))
@@ -699,10 +699,10 @@ struct LCSpringBoardSettingsPage: View {
         glassSection(title: "lc.settings.about".loc, footer: "Alt Container is an unofficial community UI edition built on upstream LiveContainer. " + "lc.settings.warning".loc) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Alt Container")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(appFont(16, weight: .bold))
                     .foregroundColor(primaryText)
                 Text("An enhanced alternative edition of LiveContainer featuring an iOS 18 Home Screen, interactive Widgets, App Library, Liquid Glass menus, Video/GIF Wallpapers, and AssistiveTouch Multitask Dock.")
-                    .font(.system(size: 12.5))
+                    .font(appFont(12.5))
                     .foregroundColor(secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -769,7 +769,7 @@ struct LCSpringBoardSettingsPage: View {
     private var versionFooter: some View {
         VStack(spacing: 6) {
             Text(LCUtils.getVersionInfo())
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .font(appFont(12, weight: .medium))
                 .foregroundColor(secondaryText)
                 .onTapGesture(count: 5) {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()

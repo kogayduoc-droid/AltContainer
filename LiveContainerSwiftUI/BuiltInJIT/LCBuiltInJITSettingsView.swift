@@ -19,6 +19,9 @@ struct LCBuiltInJITSettingsView: View {
     @AppStorage(LCBuiltInJITEngine.portOverrideKey, store: LCUtils.appGroupUserDefault)
     private var portOverride: String = ""
 
+    @AppStorage("LCBuiltInJITAutoEnable", store: LCUtils.appGroupUserDefault)
+    private var autoEnableJIT: Bool = true
+
     @State private var isTesting = false
     @State private var isEnablingSelf = false
     @State private var statusLog: String = ""
@@ -30,6 +33,8 @@ struct LCBuiltInJITSettingsView: View {
         Form {
             // MARK: - Status Section
             Section {
+                Toggle("Tự động bật JIT khi mở app", isOn: $autoEnableJIT)
+
                 HStack {
                     Text("Pairing File")
                     Spacer()
@@ -57,7 +62,7 @@ struct LCBuiltInJITSettingsView: View {
             } header: {
                 Text("Trạng thái Built-in JIT")
             } footer: {
-                Text("Cần bật Loopback VPN (LocalDevVPN hoặc WireGuard loopback) trước khi kiểm tra kết nối hoặc mở ứng dụng bằng Built-in JIT.")
+                Text("Tự động kích hoạt Built-in JIT khi mở AltContainer (cần đã có Pairing File và bật Loopback VPN).")
             }
 
             // MARK: - On-Device Pairing (iOS 27+)

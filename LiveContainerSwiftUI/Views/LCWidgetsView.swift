@@ -85,9 +85,43 @@ enum LCWidgetKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum LCWidgetSize: String, Codable {
-    case small  // 2 columns wide (half row)
-    case medium // 4 columns wide (full row)
+enum LCWidgetSize: String, Codable, CaseIterable {
+    case small  // 2x2
+    case medium // 4x2 (horizontal)
+    case tall   // 2x4 (vertical 4x2)
+    case large  // 4x4 (large square)
+
+    var colSpan: Int {
+        switch self {
+        case .small, .tall: return 2
+        case .medium, .large: return 4
+        }
+    }
+
+    var rowSpan: Int {
+        switch self {
+        case .small, .medium: return 2
+        case .tall, .large: return 4
+        }
+    }
+
+    var nextSize: LCWidgetSize {
+        switch self {
+        case .small: return .medium
+        case .medium: return .tall
+        case .tall: return .large
+        case .large: return .small
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .small: return "2×2"
+        case .medium: return "4×2"
+        case .tall: return "2×4"
+        case .large: return "4×4"
+        }
+    }
 }
 
 struct LCWidgetItem: Codable, Identifiable, Equatable {
@@ -135,6 +169,13 @@ final class LCWidgetStore: ObservableObject {
     func addWidget(kind: LCWidgetKind, size: LCWidgetSize) {
         let item = LCWidgetItem(id: "w-\(UUID().uuidString)", kind: kind, size: size)
         widgets.append(item)
+        save()
+    }
+
+    func setWidgetSize(id: String, size: LCWidgetSize) {
+        guard let idx = widgets.firstIndex(where: { $0.id == id }) else { return }
+        guard widgets[idx].size != size else { return }
+        widgets[idx].size = size
         save()
     }
 
@@ -377,6 +418,7 @@ struct LCHomeWidgetView: View {
     var exactHeight: CGFloat? = nil
     var onMoveUp: (() -> Void)? = nil
     var onMoveDown: (() -> Void)? = nil
+    var onResize: (() -> Void)? = nil
     var onRemove: () -> Void
 
     @EnvironmentObject private var sharedModel: SharedModel
@@ -385,6 +427,12 @@ struct LCHomeWidgetView: View {
     @ObservedObject private var customizer = LCAppCustomizationManager.shared
     @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var widgetScale: Double = 1.0
     @AppStorage("LCiOS18Accent", store: LCUtils.appGroupUserDefault) private var accentKey: String = "cobalt"
+    @AppStorage("LCiOS18FontStyle", store: LCUtils.appGroupUserDefault) private var fontStyle: String = "default"
+    @AppStorage("LCiOS18FontScale", store: LCUtils.appGroupUserDefault) private var fontScale: Double = 1.0
+
+    private func wFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        lcAppFont(size: size, weight: weight, styleRaw: fontStyle, scale: fontScale)
+    }
 
     private var accentColor: Color {
         (LCiOS18Accent(rawValue: accentKey) ?? .cobalt).color
@@ -444,6 +492,25 @@ struct LCHomeWidgetView: View {
                 .offset(x: -6, y: -6)
             }
 
+            if isEditing, let onResize {
+                Button(action: onResize) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text(item.size.shortLabel)
+                            .font(wFont(10, weight: .bold))
+                    }
+                    .foregroundColor(.black.opacity(0.86))
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Color.white.opacity(0.92), in: Capsule())
+                    .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(6)
+            }
+
             // Move up/down controls (edit mode) — drag-to-move is also supported on the Home Screen.
             if isEditing, onMoveUp != nil || onMoveDown != nil {
                 VStack(alignment: .trailing, spacing: 6) {
@@ -501,7 +568,7 @@ struct LCHomeWidgetView: View {
                 title: lcUI("widget_recent"),
                 symbol: "clock.arrow.circlepath",
                 tint: .cyan,
-                apps: usageTracker.recentApps(from: sharedModel.apps, limit: item.size == .medium ? 4 : 4)
+                apps: usageTracker.recentApps(from: sharedModel.apps, limit: (item.size == .medium || item.size == .large) ? 4 : 4)
             )
         case .favorites:
             appQuickGridWidget(
@@ -531,7 +598,7 @@ struct LCHomeWidgetView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.purple)
                 Text(lcUI("widget_memory"))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(wFont(12, weight: .bold))
                     .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
                 Spacer()
@@ -551,18 +618,18 @@ struct LCHomeWidgetView: View {
                         )
                         .rotationEffect(.degrees(-90))
                     Text("\(Int(round(ratio * 100)))%")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(wFont(11, weight: .bold))
                         .foregroundColor(.white)
                 }
                 .frame(width: 48, height: 48)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(availGB)
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(wFont(18, weight: .bold))
                         .foregroundColor(.white)
                         .monospacedDigit()
                     Text("\(lcUI("ram_available")) / \(totalGB)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(wFont(11, weight: .medium))
                         .foregroundColor(.white.opacity(0.68))
                         .lineLimit(1)
                 }
@@ -590,7 +657,7 @@ struct LCHomeWidgetView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(ringColor)
                 Text(lcUI("widget_cert"))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(wFont(12, weight: .bold))
                     .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
                 Spacer()
@@ -607,18 +674,18 @@ struct LCHomeWidgetView: View {
                         .stroke(ringColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Text(hasCert ? "\(Int(ceil(remaining)))d" : "—")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(wFont(12, weight: .bold))
                         .foregroundColor(.white)
                 }
                 .frame(width: 48, height: 48)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(hasCert ? (remaining > 0 ? "\(Int(ceil(remaining))) \(lcUI("cert_days_left"))" : lcUI("cert_expired")) : lcUI("status_cert_missing"))
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(wFont(14, weight: .bold))
                         .foregroundColor(.white)
                         .lineLimit(2)
                     Text("JIT-less")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(wFont(11, weight: .medium))
                         .foregroundColor(.white.opacity(0.65))
                 }
                 Spacer(minLength: 0)
@@ -631,14 +698,14 @@ struct LCHomeWidgetView: View {
 
     // 8 & 9. Recently Played / Favorites App Quick-Launch Grid Widget
     private func appQuickGridWidget(title: String, symbol: String, tint: Color, apps list: [LCAppModel]) -> some View {
-        let iconSize: CGFloat = item.size == .medium ? 54 : 42
+        let iconSize: CGFloat = (item.size == .medium || item.size == .large) ? 54 : 42
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(tint)
                 Text(title)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(wFont(12, weight: .bold))
                     .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
                 Spacer()
@@ -648,10 +715,10 @@ struct LCHomeWidgetView: View {
 
             if list.isEmpty {
                 Text(lcUI("no_apps_found"))
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(wFont(11.5, weight: .medium))
                     .foregroundColor(.white.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .center)
-            } else if item.size == .medium {
+            } else if (item.size == .medium || item.size == .large) {
                 HStack(spacing: 12) {
                     ForEach(list.prefix(4), id: \.self) { app in
                         quickLaunchIcon(app, size: iconSize)
@@ -712,7 +779,7 @@ struct LCHomeWidgetView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.indigo)
                 Text(lcUI("screen_time"))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(wFont(12, weight: .bold))
                     .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
                 Spacer()
@@ -721,7 +788,7 @@ struct LCHomeWidgetView: View {
                         .font(.system(size: 11))
                         .foregroundColor(.orange)
                     Text("\(streak)")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(wFont(12, weight: .bold))
                         .foregroundColor(.white)
                 }
                 .padding(.horizontal, 7)
@@ -730,7 +797,7 @@ struct LCHomeWidgetView: View {
             }
 
             Text(LCAppUsageTracker.formatDuration(weekTotal))
-                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .font(wFont(22, weight: .bold))
                 .foregroundColor(.white)
                 .monospacedDigit()
 
@@ -777,10 +844,10 @@ struct LCHomeWidgetView: View {
                 }
                 Spacer(minLength: 0)
                 Text(lcUI("widget_surprise"))
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(wFont(15, weight: .bold))
                     .foregroundColor(.white)
                 Text(lcUI("tap_random"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(wFont(11, weight: .medium))
                     .foregroundColor(.white.opacity(0.72))
                     .lineLimit(1)
             }
@@ -842,7 +909,7 @@ struct LCHomeWidgetView: View {
                         .font(.system(size: 26, weight: .medium))
                         .foregroundColor(.white.opacity(0.85))
                     Text(lcUI("widget_no_media"))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(wFont(11.5, weight: .semibold))
                         .foregroundColor(.white.opacity(0.8))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 10)
@@ -875,30 +942,30 @@ struct LCHomeWidgetView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(weather.city)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(wFont(13, weight: .semibold))
                         .foregroundColor(.white)
                         .lineLimit(1)
                     Spacer()
                     Image(systemName: weather.symbolName)
                         .symbolRenderingMode(.multicolor)
-                        .font(.system(size: 18))
+                        .font(wFont(18))
                 }
                 if let temp = weather.temperature {
                     Text("\(temp)°")
-                        .font(.system(size: 38, weight: .light, design: .rounded))
+                        .font(wFont(38, weight: .light))
                         .foregroundColor(.white)
                 } else {
                     Text("--°")
-                        .font(.system(size: 36, weight: .light, design: .rounded))
+                        .font(wFont(36, weight: .light))
                         .foregroundColor(.white.opacity(0.75))
                 }
                 Spacer(minLength: 0)
                 Text(weather.temperature == nil ? lcUI("weather_loading") : weather.conditionText)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(wFont(12, weight: .medium))
                     .foregroundColor(.white.opacity(0.9))
                 if let hi = weather.highTemp, let lo = weather.lowTemp {
                     Text("H:\(hi)°  L:\(lo)°")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(wFont(11, weight: .medium))
                         .foregroundColor(.white.opacity(0.78))
                 }
             }
@@ -935,7 +1002,7 @@ struct LCHomeWidgetView: View {
                         .fill(hasCert ? Color.green : Color.orange)
                         .frame(width: 8, height: 8)
                     Text(hasCert ? lcUI("status_cert_ok") : lcUI("status_cert_missing"))
-                        .font(.system(size: 11, weight: .bold))
+                        .font(wFont(11, weight: .bold))
                         .foregroundColor(.white)
                         .lineLimit(1)
                     Spacer()
@@ -949,7 +1016,7 @@ struct LCHomeWidgetView: View {
                 HStack(spacing: 8) {
                     statPill(value: "\(appsCount)", label: lcUI("status_apps"), color: .blue)
                     statPill(value: "\(popupsCount)", label: lcUI("status_popups"), color: .green)
-                    if item.size == .medium {
+                    if (item.size == .medium || item.size == .large) {
                         statPill(value: "\(containersCount)", label: lcUI("status_containers"), color: .purple)
                     }
                 }
@@ -961,10 +1028,10 @@ struct LCHomeWidgetView: View {
     private func statPill(value: String, label: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .font(wFont(20, weight: .bold))
                 .foregroundColor(.white)
             Text(label)
-                .font(.system(size: 10, weight: .semibold))
+                .font(wFont(10, weight: .semibold))
                 .foregroundColor(.white.opacity(0.75))
                 .lineLimit(1)
         }
@@ -995,18 +1062,18 @@ struct LCHomeWidgetView: View {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(now.formatted(.dateTime.weekday(.wide)).uppercased())
-                            .font(.system(size: 11, weight: .bold))
+                            .font(wFont(11, weight: .bold))
                             .foregroundColor(Color(red: 1, green: 59/255, blue: 48/255))
                             .lineLimit(1)
 
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(timeStr)
-                                .font(.system(size: 32 * clampedScale, weight: .bold, design: .rounded))
+                                .font(wFont(32 * clampedScale, weight: .bold))
                                 .foregroundColor(.white)
                                 .minimumScaleFactor(0.65)
                                 .lineLimit(1)
                             Text(secStr)
-                                .font(.system(size: 15 * clampedScale, weight: .semibold, design: .rounded))
+                                .font(wFont(15 * clampedScale, weight: .semibold))
                                 .foregroundColor(.white.opacity(0.65))
                                 .monospacedDigit()
                         }
@@ -1014,13 +1081,13 @@ struct LCHomeWidgetView: View {
                         Spacer(minLength: 0)
 
                         Text(now.formatted(.dateTime.day().month(.abbreviated).year()))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(wFont(12, weight: .medium))
                             .foregroundColor(.white.opacity(0.72))
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if item.size == .medium {
+                    if (item.size == .medium || item.size == .large) {
                         analogClockFace(hour: hour, minute: minute, second: second)
                             .frame(width: 92 * clampedScale, height: 92 * clampedScale)
                     }
@@ -1100,19 +1167,19 @@ struct LCHomeWidgetView: View {
                                 .foregroundColor(.green)
                         }
                         Text("\(pct)%")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .font(wFont(16, weight: .bold))
                             .foregroundColor(.white)
                     }
                 }
                 .frame(width: 70, height: 70)
 
-                if item.size == .medium {
+                if (item.size == .medium || item.size == .large) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(lcUI("battery_title"))
-                            .font(.system(size: 15, weight: .bold))
+                            .font(wFont(15, weight: .bold))
                             .foregroundColor(.white)
                         Text("\(lcUI("storage_free")): \(freeGB) GB")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(wFont(12.5, weight: .medium))
                             .foregroundColor(.white.opacity(0.78))
                     }
                     Spacer(minLength: 0)
@@ -1186,85 +1253,46 @@ struct LCWidgetGallerySheet: View {
     }
 
     private var galleryGridView: some View {
-        ZStack(alignment: .top) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 22) {
-                    // Spacer for floating grabber + glass search pill
-                    Color.clear.frame(height: 76)
+        GeometryReader { geo in
+            let cardSide = max(120, (geo.size.width - 40 - 18) / 2)
+            let featuredH = max(142, min(172, (geo.size.width - 40) * 0.46))
 
-                    // Featured 4x2 widget preview at top (like iOS Widget Gallery)
-                    if let featured = featuredKind {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            selectedSizeIndex = 1
-                            selectedKind = featured
-                        } label: {
-                            VStack(spacing: 10) {
-                                LCHomeWidgetView(
-                                    item: LCWidgetItem(id: "preview-featured-\(featured.rawValue)", kind: featured, size: .medium),
-                                    isEditing: false,
-                                    jiggleAngle: 0,
-                                    exactHeight: 158,
-                                    onRemove: {}
-                                )
-                                .allowsHitTesting(false)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-                                }
-                                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+            ZStack(alignment: .top) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 22) {
+                        // Spacer for floating grabber + glass search pill
+                        Color.clear.frame(height: 76)
 
-                                VStack(spacing: 2) {
-                                    Text(featured.title)
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundColor(.white)
-                                        .lineLimit(1)
-                                    Text(featured.subtitle)
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(.white.opacity(0.55))
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // 2-column live 2x2 widget preview grid
-                    let columns = [
-                        GridItem(.flexible(), spacing: 18, alignment: .top),
-                        GridItem(.flexible(), spacing: 18, alignment: .top)
-                    ]
-
-                    LazyVGrid(columns: columns, spacing: 22) {
-                        ForEach(gridKinds) { kind in
+                        // Featured 4x2 widget preview at top (like iOS Widget Gallery)
+                        if let featured = featuredKind {
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                selectedSizeIndex = 0
-                                selectedKind = kind
+                                selectedSizeIndex = 1
+                                selectedKind = featured
                             } label: {
-                                VStack(spacing: 9) {
+                                VStack(spacing: 10) {
                                     LCHomeWidgetView(
-                                        item: LCWidgetItem(id: "preview-grid-\(kind.rawValue)", kind: kind, size: .small),
+                                        item: LCWidgetItem(id: "preview-featured-\(featured.rawValue)", kind: featured, size: .medium),
                                         isEditing: false,
                                         jiggleAngle: 0,
-                                        exactHeight: 158,
+                                        exactHeight: featuredH,
                                         onRemove: {}
                                     )
-                                    .aspectRatio(1, contentMode: .fit)
+                                    .frame(width: geo.size.width - 40, height: featuredH)
                                     .allowsHitTesting(false)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                                             .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
                                     }
-                                    .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
+                                    .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
 
                                     VStack(spacing: 2) {
-                                        Text(kind.title)
-                                            .font(.system(size: 13.5, weight: .semibold))
+                                        Text(featured.title)
+                                            .font(lcAppFont(size: 13.5, weight: .semibold))
                                             .foregroundColor(.white)
                                             .lineLimit(1)
-                                        Text(kind.subtitle)
-                                            .font(.system(size: 11.5))
+                                        Text(featured.subtitle)
+                                            .font(lcAppFont(size: 11.5))
                                             .foregroundColor(.white.opacity(0.55))
                                             .lineLimit(1)
                                     }
@@ -1272,70 +1300,118 @@ struct LCWidgetGallerySheet: View {
                             }
                             .buttonStyle(.plain)
                         }
-                    }
 
-                    Color.clear.frame(height: 28)
-                }
-                .padding(.horizontal, 20)
-            }
+                        // 2-column live 1:1 square widget preview grid
+                        let columns = [
+                            GridItem(.fixed(cardSide), spacing: 18, alignment: .top),
+                            GridItem(.fixed(cardSide), spacing: 18, alignment: .top)
+                        ]
 
-            // Top floating grabber + frosted glass search pill (exact iOS style)
-            VStack(spacing: 12) {
-                Capsule()
-                    .fill(Color.white.opacity(0.32))
-                    .frame(width: 38, height: 5)
-                    .padding(.top, 10)
+                        LazyVGrid(columns: columns, spacing: 22) {
+                            ForEach(gridKinds) { kind in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    selectedSizeIndex = 0
+                                    selectedKind = kind
+                                } label: {
+                                    VStack(spacing: 9) {
+                                        LCHomeWidgetView(
+                                            item: LCWidgetItem(id: "preview-grid-\(kind.rawValue)", kind: kind, size: .small),
+                                            isEditing: false,
+                                            jiggleAngle: 0,
+                                            exactHeight: cardSide,
+                                            onRemove: {}
+                                        )
+                                        .frame(width: cardSide, height: cardSide)
+                                        .allowsHitTesting(false)
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                        }
+                                        .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
 
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.white.opacity(0.68))
-
-                    TextField(lcUI("search_widgets"), text: $searchText)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundColor(.white)
-                        .tint(.white)
-                        .autocorrectionDisabled(true)
-
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundColor(.white.opacity(0.55))
+                                        VStack(spacing: 2) {
+                                            Text(kind.title)
+                                                .font(lcAppFont(size: 13.5, weight: .semibold))
+                                                .foregroundColor(.white)
+                                                .lineLimit(1)
+                                            Text(kind.subtitle)
+                                                .font(lcAppFont(size: 11.5))
+                                                .foregroundColor(.white.opacity(0.55))
+                                                .lineLimit(1)
+                                        }
+                                        .frame(width: cardSide)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
+
+                        Color.clear.frame(height: 28)
                     }
+                    .padding(.horizontal, 20)
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 44)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay {
+
+                // Top floating grabber + frosted glass search pill (exact iOS style)
+                VStack(spacing: 12) {
                     Capsule()
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                        .fill(Color.white.opacity(0.32))
+                        .frame(width: 38, height: 5)
+                        .padding(.top, 10)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(.white.opacity(0.68))
+
+                        TextField(lcUI("search_widgets"), text: $searchText)
+                            .font(lcAppFont(size: 16, weight: .regular))
+                            .foregroundColor(.white)
+                            .tint(.white)
+                            .autocorrectionDisabled(true)
+
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundColor(.white.opacity(0.55))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                    }
+                    .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+                    .padding(.horizontal, 18)
                 }
-                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
-                .padding(.horizontal, 18)
-            }
-            .padding(.bottom, 10)
-            .background(
-                LinearGradient(
-                    colors: [
-                        Color(red: 20/255, green: 20/255, blue: 22/255).opacity(0.92),
-                        Color(red: 20/255, green: 20/255, blue: 22/255).opacity(0.55),
-                        Color.clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
+                .padding(.bottom, 10)
+                .background(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 20/255, green: 20/255, blue: 22/255).opacity(0.92),
+                            Color(red: 20/255, green: 20/255, blue: 22/255).opacity(0.55),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .top)
                 )
-                .ignoresSafeArea(edges: .top)
-            )
+            }
         }
     }
 
     private func widgetSizeDetailView(for kind: LCWidgetKind) -> some View {
-        let chosenSize: LCWidgetSize = selectedSizeIndex == 0 ? .small : .medium
+        let allSizes: [LCWidgetSize] = [.small, .medium, .tall, .large]
+        let safeIdx = min(max(selectedSizeIndex, 0), allSizes.count - 1)
+        let chosenSize = allSizes[safeIdx]
 
         return VStack(spacing: 0) {
             // Grabber + Back / Close bar
@@ -1352,7 +1428,7 @@ struct LCWidgetGallerySheet: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 15, weight: .semibold))
                         Text(lcUI("widgets_gallery"))
-                            .font(.system(size: 15, weight: .medium))
+                            .font(lcAppFont(size: 15, weight: .medium))
                     }
                     .foregroundColor(.white.opacity(0.88))
                     .padding(.horizontal, 12)
@@ -1377,77 +1453,122 @@ struct LCWidgetGallerySheet: View {
             .padding(.horizontal, 18)
             .padding(.top, 12)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 10)
 
             // Title & subtitle
             VStack(spacing: 6) {
                 Text(kind.title)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(lcAppFont(size: 24, weight: .bold))
                     .foregroundColor(.white)
                 Text(kind.subtitle)
-                    .font(.system(size: 14))
+                    .font(lcAppFont(size: 14))
                     .foregroundColor(.white.opacity(0.62))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
             }
 
-            // Swipeable 2x2 / 4x2 live preview pager
+            // Swipeable 2x2 / 4x2 / 2x4 / 4x4 live preview pager
             TabView(selection: $selectedSizeIndex) {
+                // 2x2 Square
                 VStack(spacing: 12) {
                     LCHomeWidgetView(
                         item: LCWidgetItem(id: "detail-small-\(kind.rawValue)", kind: kind, size: .small),
                         isEditing: false,
                         jiggleAngle: 0,
-                        exactHeight: 168,
+                        exactHeight: 164,
                         onRemove: {}
                     )
-                    .frame(width: 168, height: 168)
+                    .frame(width: 164, height: 164)
                     .allowsHitTesting(false)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
                     }
                     .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
 
                     Text("\(lcUI("widget_size_small")) (2×2)")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(lcAppFont(size: 13, weight: .medium))
                         .foregroundColor(.white.opacity(0.68))
                 }
                 .tag(0)
 
+                // 4x2 Horizontal
                 VStack(spacing: 12) {
                     LCHomeWidgetView(
                         item: LCWidgetItem(id: "detail-medium-\(kind.rawValue)", kind: kind, size: .medium),
                         isEditing: false,
                         jiggleAngle: 0,
-                        exactHeight: 168,
+                        exactHeight: 160,
                         onRemove: {}
                     )
-                    .frame(maxWidth: 344)
-                    .frame(height: 168)
-                    .padding(.horizontal, 20)
+                    .frame(width: 320, height: 160)
                     .allowsHitTesting(false)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
-                            .padding(.horizontal, 20)
                     }
                     .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
 
                     Text("\(lcUI("widget_size_medium")) (4×2)")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(lcAppFont(size: 13, weight: .medium))
                         .foregroundColor(.white.opacity(0.68))
                 }
                 .tag(1)
+
+                // 2x4 Vertical (dọc 4x2)
+                VStack(spacing: 12) {
+                    LCHomeWidgetView(
+                        item: LCWidgetItem(id: "detail-tall-\(kind.rawValue)", kind: kind, size: .tall),
+                        isEditing: false,
+                        jiggleAngle: 0,
+                        exactHeight: 290,
+                        onRemove: {}
+                    )
+                    .frame(width: 148, height: 290)
+                    .allowsHitTesting(false)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                    }
+                    .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+
+                    Text("2×4 (Dọc)")
+                        .font(lcAppFont(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                }
+                .tag(2)
+
+                // 4x4 Large Square
+                VStack(spacing: 12) {
+                    LCHomeWidgetView(
+                        item: LCWidgetItem(id: "detail-large-\(kind.rawValue)", kind: kind, size: .large),
+                        isEditing: false,
+                        jiggleAngle: 0,
+                        exactHeight: 290,
+                        onRemove: {}
+                    )
+                    .frame(width: 290, height: 290)
+                    .allowsHitTesting(false)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                    }
+                    .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+
+                    Text("4×4")
+                        .font(lcAppFont(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                }
+                .tag(3)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 246)
+            .frame(height: 340)
 
             // Custom page dots
             HStack(spacing: 8) {
-                ForEach(0..<2, id: \.self) { idx in
+                ForEach(0..<allSizes.count, id: \.self) { idx in
                     Circle()
-                        .fill(selectedSizeIndex == idx ? Color.white : Color.white.opacity(0.30))
+                        .fill(safeIdx == idx ? Color.white : Color.white.opacity(0.30))
                         .frame(width: 7, height: 7)
                         .onTapGesture {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
@@ -1458,7 +1579,7 @@ struct LCWidgetGallerySheet: View {
             }
             .padding(.top, 4)
 
-            Spacer(minLength: 20)
+            Spacer(minLength: 14)
 
             // Primary "+ Add Widget" pill button (iOS style)
             Button {
@@ -1466,8 +1587,8 @@ struct LCWidgetGallerySheet: View {
                 store.addWidget(kind: kind, size: chosenSize)
                 dismiss()
             } label: {
-                Text("+ \(lcUI("add_widget"))")
-                    .font(.system(size: 16, weight: .semibold))
+                Text("+ \(lcUI("add_widget")) (\(chosenSize.shortLabel))")
+                    .font(lcAppFont(size: 16, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
@@ -1476,7 +1597,7 @@ struct LCWidgetGallerySheet: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 24)
-            .padding(.bottom, 26)
+            .padding(.bottom, 24)
         }
     }
 }
