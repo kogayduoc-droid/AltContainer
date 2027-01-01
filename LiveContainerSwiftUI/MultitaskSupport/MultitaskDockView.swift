@@ -207,7 +207,6 @@ enum LCHostOrientationLock {
     }
     @objc public var windowHostingView = VirtualWindowsHostView()
     internal var hostingController: UIHostingController<AnyView>?
-    private var appSwitcherHostingController: UIHostingController<AnyView>?
 
     public struct Constants {
         // MARK: - Layout & Sizing
@@ -542,9 +541,7 @@ enum LCHostOrientationLock {
     private var popupPanGesture: UIPanGestureRecognizer?
     private var popupLongPressGesture: UILongPressGestureRecognizer?
     private var longPressStartPoint: CGPoint?
-    private var longPressDidTriggerHorizontal = false
-    private var longPressDidTriggerSwitcher = false
-    private var longPressSwitcherWork: DispatchWorkItem?
+    private var longPressDidTriggerAction = false
 
     func beginLiveDockDrag() {
         guard let hostingController = hostingController, let keyWindow = keyWindow, liveDragStartFrame == nil else { return }
@@ -600,59 +597,31 @@ enum LCHostOrientationLock {
             // Only activates when resting at the edge and held still (zero conflict with immediate drag)
             cancelLiveDockDrag()
             longPressStartPoint = loc
-            longPressDidTriggerHorizontal = false
-            longPressDidTriggerSwitcher = false
+            longPressDidTriggerAction = false
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-            longPressSwitcherWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.longPressDidTriggerHorizontal, !self.longPressDidTriggerSwitcher else { return }
-                self.longPressDidTriggerSwitcher = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                self.showAppSwitcher()
-            }
-            longPressSwitcherWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
-
         case .changed:
-            guard let start = longPressStartPoint, !longPressDidTriggerHorizontal, !longPressDidTriggerSwitcher else { return }
+            guard let start = longPressStartPoint, !longPressDidTriggerAction else { return }
             let dx = loc.x - start.x
             let dy = loc.y - start.y
             // Hold at edge + swipe LEFT -> expand horizontal dock (đh ngang)
             if dx < -32 && abs(dx) > abs(dy) * 1.25 {
-                longPressSwitcherWork?.cancel()
-                longPressSwitcherWork = nil
-                longPressDidTriggerHorizontal = true
+                longPressDidTriggerAction = true
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 expandDock(horizontal: true)
             } else if dy < -32 && abs(dy) > abs(dx) * 1.25 {
                 // Hold + swipe UP -> switch to previous running app
-                longPressSwitcherWork?.cancel()
-                longPressSwitcherWork = nil
-                longPressDidTriggerHorizontal = true
+                longPressDidTriggerAction = true
                 quickSwitchRunningApp(direction: -1)
             } else if dy > 32 && abs(dy) > abs(dx) * 1.25 {
                 // Hold + swipe DOWN -> switch to next running app
-                longPressSwitcherWork?.cancel()
-                longPressSwitcherWork = nil
-                longPressDidTriggerHorizontal = true
+                longPressDidTriggerAction = true
                 quickSwitchRunningApp(direction: 1)
             }
 
-        case .ended:
-            longPressSwitcherWork?.cancel()
-            longPressSwitcherWork = nil
-            if !longPressDidTriggerHorizontal && !longPressDidTriggerSwitcher {
-                longPressDidTriggerSwitcher = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                showAppSwitcher()
-            }
+        case .ended, .cancelled, .failed:
             longPressStartPoint = nil
-
-        case .cancelled, .failed:
-            longPressSwitcherWork?.cancel()
-            longPressSwitcherWork = nil
-            longPressStartPoint = nil
+            longPressDidTriggerAction = false
         default:
             break
         }
@@ -1446,47 +1415,6 @@ enum LCHostOrientationLock {
         }
     }
 
-    /// Long-press on the floating dock button: present the redesigned Liquid Glass Multitask App Switcher overlay.
-    func showAppSwitcher() {
-        guard let window = keyWindow else { return }
-        if appSwitcherHostingController != nil {
-            hideAppSwitcher()
-            return
-        }
-        if !isCollapsed {
-            setDockCollapsed(true)
-        }
-        let overlay = AnyView(
-            LCFloatingAppSwitcherOverlay(onDismiss: { [weak self] in
-                self?.hideAppSwitcher()
-            })
-            .environmentObject(self)
-        )
-        let hc = UIHostingController(rootView: overlay)
-        hc.view.backgroundColor = .clear
-        hc.view.frame = window.bounds
-        hc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        hc.view.alpha = 0
-        window.addSubview(hc.view)
-        if let dockView = hostingController?.view {
-            window.bringSubviewToFront(dockView)
-        }
-        appSwitcherHostingController = hc
-        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-            hc.view.alpha = 1
-        }
-    }
-
-    func hideAppSwitcher() {
-        guard let hc = appSwitcherHostingController else { return }
-        appSwitcherHostingController = nil
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-            hc.view.alpha = 0
-        } completion: { _ in
-            hc.view.removeFromSuperview()
-        }
-    }
-
     @objc public func notifyDockCollapseChanged() {
         // find fullscreen apps and hide its UINavigationBar
         self.apps.forEach { app in
@@ -1874,19 +1802,6 @@ public struct MultitaskDockSwiftView: View {
     private var expandedHorizontalDrawerBar: some View {
         let entries = drawerEntries
         return HStack(spacing: 8) {
-            // Quick Multitask Switcher button
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                dockManager.showAppSwitcher()
-            } label: {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.90))
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.14), in: Circle())
-            }
-            .buttonStyle(.plain)
-
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(entries) { entry in
@@ -2445,213 +2360,6 @@ struct LoadingIconView: View {
             ProgressView()
                 .progressViewStyle(CircularProgressViewStyle(tint: .white))
                 .scaleEffect(0.9)
-        }
-    }
-}
-
-// MARK: - Redesigned Liquid Glass Multitask App Switcher (Long-press on Floating Dock)
-
-@available(iOS 16.0, *)
-private struct LCFloatingAppSwitcherOverlay: View {
-    @EnvironmentObject var dockManager: MultitaskDockManager
-    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon: Bool = false
-    let onDismiss: () -> Void
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.46))
-                .ignoresSafeArea()
-                .onTapGesture { onDismiss() }
-
-            VStack(spacing: 18) {
-                // Header bar
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(lcUI("multitask"))
-                            .font(lcAppFont(size: 22, weight: .bold))
-                            .foregroundColor(.white)
-                        Text("\(dockManager.apps.count) \(lcUI("status_popups"))")
-                            .font(lcAppFont(size: 12.5, weight: .medium))
-                            .foregroundColor(.white.opacity(0.62))
-                    }
-
-                    Spacer()
-
-                    if !dockManager.apps.isEmpty {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            dockManager.minimizeAllWindows()
-                            onDismiss()
-                        } label: {
-                            Image(systemName: "rectangle.stack.badge.minus")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 34, height: 34)
-                                .background(Color.white.opacity(0.14), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                            dockManager.closeAllWindows()
-                            onDismiss()
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(Color(red: 1.0, green: 69/255, blue: 58/255))
-                                .frame(width: 34, height: 34)
-                                .background(Color.red.opacity(0.18), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Button {
-                        onDismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.16), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 22)
-                .padding(.top, 56)
-
-                Spacer(minLength: 10)
-
-                if dockManager.apps.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "rectangle.stack")
-                            .font(.system(size: 38, weight: .light))
-                            .foregroundColor(.white.opacity(0.45))
-                        Text(lcUI("no_apps_found"))
-                            .font(lcAppFont(size: 15, weight: .medium))
-                            .foregroundColor(.white.opacity(0.65))
-                    }
-                    .padding(32)
-                    .lcLiquidGlass(cornerRadius: 24, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 16)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 16) {
-                            ForEach(dockManager.apps) { app in
-                                switcherCard(for: app)
-                            }
-                        }
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 10)
-                    }
-                }
-
-                Spacer(minLength: 24)
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private func switcherCard(for app: DockAppModel) -> some View {
-        let isActive = dockManager.isAppActive(app)
-        let uiImg = app.appInfo?.iconIsDarkIcon(darkModeIcon)
-
-        return VStack(spacing: 0) {
-            // Card top bar
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(isActive ? Color(red: 48/255, green: 209/255, blue: 88/255) : Color(red: 255/255, green: 159/255, blue: 10/255))
-                    .frame(width: 8, height: 8)
-                Text(isActive ? lcUI("show_popup") : lcUI("minimize_popup"))
-                    .font(lcAppFont(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.75))
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                    dockManager.closeMultitaskWindow(uuid: app.appUUID)
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color(red: 1.0, green: 69/255, blue: 58/255))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-
-            Spacer(minLength: 14)
-
-            // App icon + name
-            Group {
-                if let uiImg {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    ZStack {
-                        Color.white.opacity(0.14)
-                        Image(systemName: "app.fill")
-                            .font(.system(size: 32))
-                            .foregroundColor(.white.opacity(0.75))
-                    }
-                }
-            }
-            .frame(width: 74, height: 74)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: .black.opacity(0.40), radius: 12, y: 5)
-
-            Text(app.appName)
-                .font(lcAppFont(size: 15.5, weight: .semibold))
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .padding(.top, 12)
-                .padding(.horizontal, 12)
-
-            Spacer(minLength: 16)
-
-            // Bottom quick action bar
-            HStack(spacing: 8) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: nil)
-                    dockManager.refreshActiveStates()
-                    onDismiss()
-                } label: {
-                    Text("lc.appBanner.run".loc)
-                        .font(lcAppFont(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 34)
-                        .background(Color.accentColor.opacity(0.85), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                if isActive {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        dockManager.minimizeMultitaskWindow(uuid: app.appUUID)
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
-        }
-        .frame(width: 196, height: 256)
-        .lcLiquidGlass(cornerRadius: 24, variant: .regular, interactive: true, accentGlow: isActive, shadowRadius: 18)
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .onTapGesture {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: nil)
-            dockManager.refreshActiveStates()
-            onDismiss()
         }
     }
 }
