@@ -417,6 +417,48 @@ enum LCHostOrientationLock {
         LCUtils.appGroupUserDefault.string(forKey: "LCSelectedUIStyle") == "classic"
     }
 
+    private var classicOriginalDockWidth: CGFloat {
+        let storedValue = LCUtils.appGroupUserDefault.double(forKey: "LCDockWidth")
+        return storedValue > 0 ? CGFloat(storedValue) : Constants.defaultDockWidth
+    }
+
+    public var classicDockWidth: CGFloat {
+        let bounds = keyWindow?.bounds ?? UIScreen.main.bounds
+        let safeHeight = bounds.height - safeAreaInsets.top - safeAreaInsets.bottom
+        let userWidth = classicOriginalDockWidth
+        guard !apps.isEmpty else { return userWidth }
+
+        let maxSafeHeight = max(120, (safeHeight - Constants.adaptiveWidthVerticalMargin * 2) * Constants.maxHeightRatioOfAvailableArea)
+        let iconSize = max(Constants.minAdaptiveIconSize, min(Constants.maxIconSize, userWidth * Constants.iconToWidthRatio))
+        let buttonSize = max(Constants.minCollapsedButtonSize, min(Constants.maxCollapsedButtonSize, userWidth * Constants.collapsedButtonToWidthRatio))
+        let spacingCount = max(apps.count + 1, 0)
+        let baseHeight = Constants.dockVerticalPadding + buttonSize * 2 + CGFloat(spacingCount) * Constants.dockContentSpacing
+        let requiredHeight = baseHeight + CGFloat(apps.count) * iconSize
+
+        if requiredHeight > maxSafeHeight {
+            let availableForIcons = maxSafeHeight - baseHeight
+            let maxAllowedIconSize = availableForIcons / CGFloat(apps.count)
+            let targetIconSize = max(Constants.minAdaptiveIconSize, maxAllowedIconSize)
+            return max(Constants.minAdaptiveDockWidth, targetIconSize / Constants.iconToWidthRatio)
+        }
+        return userWidth
+    }
+
+    public var classicAdaptiveIconSize: CGFloat {
+        let w = classicDockWidth
+        return max(Constants.minAdaptiveIconSize, min(Constants.maxIconSize, w * Constants.iconToWidthRatio))
+    }
+
+    private func classicDockHeight(for width: CGFloat) -> CGFloat {
+        let buttonSize = max(Constants.minCollapsedButtonSize, min(Constants.maxCollapsedButtonSize, width * Constants.collapsedButtonToWidthRatio))
+        if isCollapsed {
+            return Constants.dockVerticalPadding + buttonSize
+        }
+        let iconSize = max(Constants.minAdaptiveIconSize, min(Constants.maxIconSize, width * Constants.iconToWidthRatio))
+        let spacingCount = max(apps.count + 1, 0)
+        return Constants.dockVerticalPadding + buttonSize * 2 + CGFloat(spacingCount) * Constants.dockContentSpacing + CGFloat(apps.count) * iconSize
+    }
+
     var isClassicOnRightSide: Bool {
         (LCUtils.appGroupUserDefault.string(forKey: "LCMultitaskDockPosition") ?? "right") != "left"
     }
@@ -436,10 +478,8 @@ enum LCHostOrientationLock {
         let safeRight = safeAreaInsets.right
         let safeLeft = safeAreaInsets.left
         if isClassicOriginalDock {
-            let w: CGFloat = 58
-            let h: CGFloat = isCollapsed
-                ? 58
-                : min(CGFloat(2 + apps.count) * 52 + 16, bounds.height * 0.85)
+            let w = classicDockWidth
+            let h = min(classicDockHeight(for: w), bounds.height - safeAreaInsets.top - safeAreaInsets.bottom - 20)
             let onRight = isClassicOnRightSide
             let hideOffset: CGFloat = isDockHidden ? (w * 0.65) : 0
             let x: CGFloat
@@ -448,7 +488,9 @@ enum LCHostOrientationLock {
             } else {
                 x = max(safeLeft, 8) - hideOffset
             }
-            let y = min(max(centerY - h / 2, 20), max(20, bounds.height - h - 20))
+            let minY = safeAreaInsets.top + Constants.dockVerticalMargin
+            let maxY = max(minY, bounds.height - safeAreaInsets.bottom - h - Constants.dockVerticalMargin)
+            let y = min(max(centerY - h / 2, minY), maxY)
             return CGRect(x: x, y: y, width: w, height: h)
         }
 
@@ -924,7 +966,9 @@ enum LCHostOrientationLock {
             
             if self.apps.isEmpty {
                 self.isCollapsed = true
-                if self.isVisible {
+                if self.isClassicOriginalDock {
+                    self.hideDock()
+                } else if self.isVisible {
                     self.updateDockFrame()
                 }
             } else if self.isVisible {
@@ -935,13 +979,14 @@ enum LCHostOrientationLock {
     
     @objc public func showDock() {
         guard isDockEnabled() else { return }
+        if isClassicOriginalDock && apps.isEmpty { return }
         guard !isVisible, let hostingController = hostingController else { return }
         
         guard let keyWindow = self.keyWindow else { return }
         
         DispatchQueue.main.async {
             self.isVisible = true
-            self.isCollapsed = true
+            self.isCollapsed = !self.isClassicOriginalDock
             self.isDockHidden = false
             
             if let rootView = keyWindow.rootViewController?.view {
@@ -1441,7 +1486,11 @@ enum LCHostOrientationLock {
     
     @objc public func hideDockToSide() {
         DispatchQueue.main.async {
-            self.isCollapsed = true
+            if self.isClassicOriginalDock {
+                self.isDockHidden = true
+            } else {
+                self.isCollapsed = true
+            }
             self.updateDockFrame()
         }
     }
@@ -1598,9 +1647,15 @@ public struct MultitaskDockSwiftView: View {
         .animation(.easeOut(duration: 0.14), value: dockManager.isHorizontalExpanded)
     }
 
-    /// Original upstream LiveContainer Multitask Dock (verbatim):
-    /// Blue rounded-square chevron button when collapsed; gray Collapse +
-    /// Minimize All + running AppIconView stack inside a dark rounded card when expanded.
+    /// 100% verbatim upstream LiveContainer Multitask Dock for Classic UI.
+    @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) private var hideCollapsedDock: Bool = false
+
+    private var classicDynamicPadding: CGFloat {
+        let basePadding: CGFloat = 4
+        let extraPadding = (dockManager.classicDockWidth - MultitaskDockManager.Constants.defaultDockWidth) * 0.2
+        return max(basePadding, basePadding + extraPadding)
+    }
+
     private var classicOriginalDockView: some View {
         let isHidden = dockManager.isDockHidden
         return VStack(spacing: 8) {
@@ -1610,18 +1665,24 @@ public struct MultitaskDockSwiftView: View {
                 classicOriginalExpandedList
             }
         }
-        .padding(6)
+        .padding(classicDynamicPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 15)
-                .fill(Color.black.opacity(isHidden ? 0.3 : 0.7))
-                .overlay(
+        .modifier { content in
+            if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+                content.glassEffect(.regular, in: .rect(cornerRadius: 15))
+            } else {
+                content.background(
                     RoundedRectangle(cornerRadius: 15)
-                        .stroke(Color.white.opacity(isHidden ? 0.1 : 0.3), lineWidth: 1)
+                        .fill(Color.black.opacity(isHidden ? 0.3 : 0.7))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15)
+                                .stroke(Color.white.opacity(isHidden ? 0.1 : 0.3), lineWidth: 1)
+                        )
                 )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 15))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            }
+        }
+        .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
+        .opacity(isHidden ? (hideCollapsedDock && dockManager.isCollapsed ? 0.01 : 0.4) : 1.0)
         .gesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { value in
@@ -1642,10 +1703,6 @@ public struct MultitaskDockSwiftView: View {
                         dockManager.endLiveDockDrag(toCenterY: start.y + t.height)
                         dockManager.persistDockCenterY(start.y + t.height)
                     } else {
-                        // Original LiveContainer horizontal gestures:
-                        // - Swipe toward nearest edge: hide dock to side
-                        // - Swipe inward when hidden: show dock from hidden
-                        // - Long swipe across screen: snap dock to opposite side (left <-> right)
                         let onRight = dockManager.isClassicOnRightSide
                         let screenW = dockManager.keyWindow?.bounds.width ?? UIScreen.main.bounds.width
                         if dockManager.isDockHidden {
@@ -1663,25 +1720,41 @@ public struct MultitaskDockSwiftView: View {
     }
 
     private var classicOriginalCollapsedButton: some View {
-        let iconSize = dockManager.adaptiveIconSize
+        let iconSize = dockManager.classicAdaptiveIconSize
         let isHidden = dockManager.isDockHidden
-        let topColor = Color.blue.opacity(isHidden ? 0.4 : 0.8)
-        let bottomColor = Color.blue.opacity(isHidden ? 0.3 : 0.6)
         return ZStack {
             RoundedRectangle(cornerRadius: 8)
-                .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(
+                    LinearGradient(
+                        gradient: Gradient(colors: [
+                            Color.blue.opacity(isHidden ? 0.4 : 0.8),
+                            Color.blue.opacity(isHidden ? 0.3 : 0.6)
+                        ]),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .frame(width: iconSize, height: iconSize)
 
-            Image(systemName: isHidden ? "eye.slash" : "chevron.up")
-                .foregroundColor(.white)
-                .font(.system(size: iconSize * 0.4, weight: .bold))
-                .shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 1)
+            Group {
+                if isHidden {
+                    Image(systemName: "eye.slash")
+                        .foregroundColor(.white.opacity(0.8))
+                        .font(.system(size: iconSize * 0.35, weight: .bold))
+                } else {
+                    Image(systemName: "chevron.up")
+                        .foregroundColor(.white)
+                        .font(.system(size: iconSize * 0.4, weight: .bold))
+                }
+            }
+            .shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 1)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.white.opacity(isHidden ? 0.2 : 0.3), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+        .scaleEffect(isHidden ? 0.9 : 1.0)
         .onTapGesture {
             if dockManager.isDockHidden {
                 dockManager.showDockFromHidden()
@@ -1692,45 +1765,44 @@ public struct MultitaskDockSwiftView: View {
     }
 
     private var classicOriginalExpandedList: some View {
-        let iconSize = dockManager.adaptiveIconSize
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.gray.opacity(0.8))
-                        .frame(width: iconSize, height: iconSize)
-                    Image(systemName: "chevron.down")
-                        .foregroundColor(.white)
-                        .font(.system(size: iconSize * 0.4, weight: .semibold))
-                }
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.2), lineWidth: 1))
-                .onTapGesture {
-                    dockManager.toggleDockCollapse()
-                }
+        let iconSize = dockManager.classicAdaptiveIconSize
+        return VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.gray.opacity(0.8))
+                    .frame(width: iconSize, height: iconSize)
+                Image(systemName: "chevron.down")
+                    .foregroundColor(.white)
+                    .font(.system(size: iconSize * 0.4, weight: .semibold))
+            }
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.2), lineWidth: 1))
+            .onTapGesture {
+                dockManager.toggleDockCollapse()
+            }
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.gray.opacity(0.8))
-                        .frame(width: iconSize, height: iconSize)
-                    Image(systemName: "rectangle.stack.badge.minus")
-                        .foregroundColor(.white)
-                        .font(.system(size: iconSize * 0.4, weight: .semibold))
-                }
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.2), lineWidth: 1))
-                .onTapGesture {
-                    dockManager.minimizeAllWindows()
-                }
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.gray.opacity(0.8))
+                    .frame(width: iconSize, height: iconSize)
+                Image(systemName: "rectangle.stack.badge.minus")
+                    .foregroundColor(.white)
+                    .font(.system(size: iconSize * 0.4, weight: .semibold))
+            }
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.2), lineWidth: 1))
+            .onTapGesture {
+                dockManager.minimizeAllWindows()
+            }
 
-                ForEach(dockManager.apps) { app in
-                    AppIconView(
-                        app: app,
-                        isActive: dockManager.isAppActive(app),
-                        activeDotColor: Color(red: 48/255, green: 209/255, blue: 88/255)
-                    )
-                }
+            ForEach(dockManager.apps) { app in
+                AppIconView(
+                    app: app,
+                    isActive: false,
+                    activeDotColor: .clear,
+                    sizeOverride: iconSize,
+                    collapseOnTap: false
+                )
             }
         }
-        .clipped()
     }
 
     /// Dim the collapsed handle after a short idle period (it stays
@@ -2265,29 +2337,39 @@ struct AppIconView: View {
     let app: DockAppModel
     let isActive: Bool
     let activeDotColor: Color
+    var sizeOverride: CGFloat? = nil
+    var collapseOnTap: Bool = true
     @State private var appIcon: UIImage?
     @State private var isLoading = true
     @EnvironmentObject var dockManager: MultitaskDockManager
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     
-    private let iconSize: CGFloat = 46
+    private var iconSize: CGFloat {
+        sizeOverride ?? 46
+    }
     
     var body: some View {
         Button {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             let _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: nil)
             dockManager.refreshActiveStates()
-            dockManager.setDockCollapsed(true)
+            if collapseOnTap {
+                dockManager.setDockCollapsed(true)
+            }
         } label: {
             ZStack(alignment: .topTrailing) {
                 Group {
                     if isLoading && appIcon == nil {
                         LoadingIconView()
                     } else if let icon = appIcon {
-                        Image(uiImage: icon)
-                            .resizable()
-                            .scaledToFill()
-                            .scaleEffect(1.08)
+                        if sizeOverride != nil {
+                            IconImageView(icon: icon)
+                        } else {
+                            Image(uiImage: icon)
+                                .resizable()
+                                .scaledToFill()
+                                .scaleEffect(1.08)
+                        }
                     } else {
                         ZStack {
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
