@@ -3,7 +3,6 @@
 **Alt Container** is a remake of [LiveContainer](https://github.com/LiveContainer/LiveContainer) with a redesigned iOS 18 Liquid Glass UI and additional features:
 - Free-placement Home Screen grid, drag-to-stack folders, interactive widgets, photo/GIF/video wallpapers, custom `.otf`/`.ttf` fonts, and a floating navigation dock.
 - **Built-in JIT** (supporting iOS 26 TXM and iOS 27 on-device pairing).
-- Install IPAs directly from a URL and launch built-in **SideStore** right from the Home Screen (`altcontainer+SideStore.ipa`).
 
 Download the latest build from [Releases](https://github.com/kogayduoc-droid/AltContainer/releases).
 
