@@ -1959,15 +1959,8 @@ struct DrawerAppItemView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            // Double-tap: close/terminate this app's running pop-up
-            if let running = entry.runningDockApp {
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                dockManager.closeMultitaskWindow(uuid: running.appUUID)
-            }
-        }
-        .onTapGesture(count: 1) {
-            // Single-tap: bring running pop-up to front, or launch in Multitask pop-up mode
+        .onTapGesture {
+            // Single-tap fires immediately (no double-tap delay): bring running pop-up to front, or launch in Multitask mode
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             if let running = entry.runningDockApp {
                 let _ = dockManager.bringMultitaskViewToFront(uuid: running.appUUID, from: nil)
