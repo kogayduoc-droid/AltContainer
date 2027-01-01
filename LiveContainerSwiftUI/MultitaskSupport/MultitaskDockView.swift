@@ -1805,7 +1805,7 @@ public struct MultitaskDockSwiftView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(entries) { entry in
-                        drawerAppRow(entry)
+                        DrawerAppItemView(entry: entry)
                     }
                 }
                 .padding(.horizontal, 2)
