@@ -1137,171 +1137,347 @@ struct LCHomeWidgetView: View {
 struct LCWidgetGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = LCWidgetStore.shared
-    @AppStorage("LCiOS18WidgetScale", store: LCUtils.appGroupUserDefault) private var widgetScale: Double = 1.0
+
+    @State private var searchText: String = ""
+    @State private var selectedKind: LCWidgetKind? = nil
+    @State private var selectedSizeIndex: Int = 0
+
+    private var filteredKinds: [LCWidgetKind] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return LCWidgetKind.allCases }
+        return LCWidgetKind.allCases.filter {
+            $0.title.localizedCaseInsensitiveContains(q) ||
+            $0.subtitle.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var featuredKind: LCWidgetKind? {
+        guard searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return .appStatus
+    }
+
+    private var gridKinds: [LCWidgetKind] {
+        if let featured = featuredKind {
+            return filteredKinds.filter { $0 != featured }
+        }
+        return filteredKinds
+    }
 
     var body: some View {
-        NavigationView {
-            List {
-                // Widget display scale / ratio adjuster
-                Section(lcUI("widget_scale")) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(lcUI("widget_scale"))
-                                .font(.system(size: 14, weight: .medium))
-                            Spacer()
-                            Text("\(Int(round(widgetScale * 100)))%")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.accentColor)
-                                .monospacedDigit()
-                        }
-                        Slider(value: $widgetScale, in: 0.75...1.35, step: 0.05)
-                    }
-                    .padding(.vertical, 4)
-                }
+        ZStack {
+            // Dark frosted iOS Widget Gallery sheet backdrop
+            Color(red: 20/255, green: 20/255, blue: 22/255)
+                .opacity(0.95)
+                .ignoresSafeArea()
 
-                // Currently active widgets on Home Screen (order here = order on the Home Screen;
-                // move with the chevrons, or drag widgets directly while editing the Home Screen)
-                if !store.widgets.isEmpty {
-                    Section(lcUI("widget_active_list")) {
-                        ForEach(Array(store.widgets.enumerated()), id: \.element.id) { index, w in
-                            HStack(spacing: 10) {
-                                Image(systemName: w.kind.symbol)
-                                    .foregroundColor(.accentColor)
-                                    .frame(width: 26)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(w.kind.title)
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text(w.size == .medium ? "\(lcUI("widget_size_medium")) (4×2)" : "\(lcUI("widget_size_small")) (2×2)")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                        store.moveWidget(id: w.id, offset: -1)
-                                    }
-                                } label: {
-                                    Image(systemName: "chevron.up.circle.fill")
-                                        .foregroundColor(index == 0 ? Color.secondary.opacity(0.35) : Color.accentColor)
-                                        .font(.system(size: 18))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(index == 0)
-                                .accessibilityLabel(Text(lcUI("move_up")))
-
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                        store.moveWidget(id: w.id, offset: 1)
-                                    }
-                                } label: {
-                                    Image(systemName: "chevron.down.circle.fill")
-                                        .foregroundColor(index == store.widgets.count - 1 ? Color.secondary.opacity(0.35) : Color.accentColor)
-                                        .font(.system(size: 18))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(index == store.widgets.count - 1)
-                                .accessibilityLabel(Text(lcUI("move_down")))
-
-                                if w.kind == .media {
-                                    NavigationLink {
-                                        LCMediaWidgetAdjustView(widgetId: w.id)
-                                    } label: {
-                                        Image(systemName: "crop")
-                                            .foregroundColor(.accentColor)
-                                            .font(.system(size: 16, weight: .semibold))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                Button(role: .destructive) {
-                                    withAnimation { store.removeWidget(id: w.id) }
-                                } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .foregroundColor(.red)
-                                        .font(.system(size: 18))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .contextMenu {
-                                Button {
-                                    store.moveWidget(id: w.id, offset: -1)
-                                } label: {
-                                    Label(lcUI("move_up"), systemImage: "arrow.up")
-                                }
-                                .disabled(index == 0)
-                                Button {
-                                    store.moveWidget(id: w.id, offset: 1)
-                                } label: {
-                                    Label(lcUI("move_down"), systemImage: "arrow.down")
-                                }
-                                .disabled(index == store.widgets.count - 1)
-                            }
-                        }
-                    }
-                }
-
-                Section(lcUI("add_widget")) {
-                    ForEach(LCWidgetKind.allCases) { kind in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 10) {
-                                Image(systemName: kind.symbol)
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundColor(.accentColor)
-                                    .frame(width: 34, height: 34)
-                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(kind.title)
-                                        .font(.system(size: 15, weight: .semibold))
-                                    Text(kind.subtitle)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-
-                            HStack(spacing: 10) {
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    store.addWidget(kind: kind, size: .small)
-                                    dismiss()
-                                } label: {
-                                    Text("+ \(lcUI("widget_size_small")) (2×2)")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    store.addWidget(kind: kind, size: .medium)
-                                    dismiss()
-                                } label: {
-                                    Text("+ \(lcUI("widget_size_medium")) (4×2)")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                    }
-                }
-            }
-            .navigationTitle(lcUI("widgets_gallery"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(lcUI("done")) { dismiss() }
-                        .font(.system(size: 16, weight: .semibold))
-                }
+            if let kind = selectedKind {
+                widgetSizeDetailView(for: kind)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .move(edge: .trailing).combined(with: .opacity)
+                    ))
+            } else {
+                galleryGridView
+                    .transition(.opacity)
             }
         }
-        .navigationViewStyle(.stack)
+        .preferredColorScheme(.dark)
+        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: selectedKind)
+    }
+
+    private var galleryGridView: some View {
+        ZStack(alignment: .top) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 22) {
+                    // Spacer for floating grabber + glass search pill
+                    Color.clear.frame(height: 76)
+
+                    // Featured 4x2 widget preview at top (like iOS Widget Gallery)
+                    if let featured = featuredKind {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            selectedSizeIndex = 1
+                            selectedKind = featured
+                        } label: {
+                            VStack(spacing: 10) {
+                                LCHomeWidgetView(
+                                    item: LCWidgetItem(id: "preview-featured-\(featured.rawValue)", kind: featured, size: .medium),
+                                    isEditing: false,
+                                    jiggleAngle: 0,
+                                    exactHeight: 158,
+                                    onRemove: {}
+                                )
+                                .allowsHitTesting(false)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                }
+                                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+
+                                VStack(spacing: 2) {
+                                    Text(featured.title)
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                    Text(featured.subtitle)
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(.white.opacity(0.55))
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 2-column live 2x2 widget preview grid
+                    let columns = [
+                        GridItem(.flexible(), spacing: 18, alignment: .top),
+                        GridItem(.flexible(), spacing: 18, alignment: .top)
+                    ]
+
+                    LazyVGrid(columns: columns, spacing: 22) {
+                        ForEach(gridKinds) { kind in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                selectedSizeIndex = 0
+                                selectedKind = kind
+                            } label: {
+                                VStack(spacing: 9) {
+                                    LCHomeWidgetView(
+                                        item: LCWidgetItem(id: "preview-grid-\(kind.rawValue)", kind: kind, size: .small),
+                                        isEditing: false,
+                                        jiggleAngle: 0,
+                                        exactHeight: 158,
+                                        onRemove: {}
+                                    )
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .allowsHitTesting(false)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                    }
+                                    .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
+
+                                    VStack(spacing: 2) {
+                                        Text(kind.title)
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                        Text(kind.subtitle)
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(.white.opacity(0.55))
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Color.clear.frame(height: 28)
+                }
+                .padding(.horizontal, 20)
+            }
+
+            // Top floating grabber + frosted glass search pill (exact iOS style)
+            VStack(spacing: 12) {
+                Capsule()
+                    .fill(Color.white.opacity(0.32))
+                    .frame(width: 38, height: 5)
+                    .padding(.top, 10)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+
+                    TextField(lcUI("search_widgets"), text: $searchText)
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundColor(.white)
+                        .tint(.white)
+                        .autocorrectionDisabled(true)
+
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundColor(.white.opacity(0.55))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 44)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+                .padding(.horizontal, 18)
+            }
+            .padding(.bottom, 10)
+            .background(
+                LinearGradient(
+                    colors: [
+                        Color(red: 20/255, green: 20/255, blue: 22/255).opacity(0.92),
+                        Color(red: 20/255, green: 20/255, blue: 22/255).opacity(0.55),
+                        Color.clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .top)
+            )
+        }
+    }
+
+    private func widgetSizeDetailView(for kind: LCWidgetKind) -> some View {
+        let chosenSize: LCWidgetSize = selectedSizeIndex == 0 ? .small : .medium
+
+        return VStack(spacing: 0) {
+            // Grabber + Back / Close bar
+            Capsule()
+                .fill(Color.white.opacity(0.32))
+                .frame(width: 38, height: 5)
+                .padding(.top, 10)
+
+            HStack {
+                Button {
+                    selectedKind = nil
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(lcUI("widgets_gallery"))
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    .foregroundColor(.white.opacity(0.88))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .frame(width: 30, height: 30)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+
+            Spacer(minLength: 16)
+
+            // Title & subtitle
+            VStack(spacing: 6) {
+                Text(kind.title)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundColor(.white)
+                Text(kind.subtitle)
+                    .font(.system(size: 14))
+                    .foregroundColor(.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+
+            // Swipeable 2x2 / 4x2 live preview pager
+            TabView(selection: $selectedSizeIndex) {
+                VStack(spacing: 12) {
+                    LCHomeWidgetView(
+                        item: LCWidgetItem(id: "detail-small-\(kind.rawValue)", kind: kind, size: .small),
+                        isEditing: false,
+                        jiggleAngle: 0,
+                        exactHeight: 168,
+                        onRemove: {}
+                    )
+                    .frame(width: 168, height: 168)
+                    .allowsHitTesting(false)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                    }
+                    .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+
+                    Text("\(lcUI("widget_size_small")) (2×2)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                }
+                .tag(0)
+
+                VStack(spacing: 12) {
+                    LCHomeWidgetView(
+                        item: LCWidgetItem(id: "detail-medium-\(kind.rawValue)", kind: kind, size: .medium),
+                        isEditing: false,
+                        jiggleAngle: 0,
+                        exactHeight: 168,
+                        onRemove: {}
+                    )
+                    .frame(maxWidth: 344)
+                    .frame(height: 168)
+                    .padding(.horizontal, 20)
+                    .allowsHitTesting(false)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                            .padding(.horizontal, 20)
+                    }
+                    .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+
+                    Text("\(lcUI("widget_size_medium")) (4×2)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                }
+                .tag(1)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 246)
+
+            // Custom page dots
+            HStack(spacing: 8) {
+                ForEach(0..<2, id: \.self) { idx in
+                    Circle()
+                        .fill(selectedSizeIndex == idx ? Color.white : Color.white.opacity(0.30))
+                        .frame(width: 7, height: 7)
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                selectedSizeIndex = idx
+                            }
+                        }
+                }
+            }
+            .padding(.top, 4)
+
+            Spacer(minLength: 20)
+
+            // Primary "+ Add Widget" pill button (iOS style)
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                store.addWidget(kind: kind, size: chosenSize)
+                dismiss()
+            } label: {
+                Text("+ \(lcUI("add_widget"))")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: Color.accentColor.opacity(0.35), radius: 12, y: 5)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 26)
+        }
     }
 }
 

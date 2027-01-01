@@ -162,6 +162,8 @@ enum LCUI18n {
 
         // Widgets
         "widgets_gallery": "Widget Gallery",
+        "search_widgets": "Search Widgets",
+        "widget_choose_size": "Choose Widget Size",
         "widget_media": "Photo / GIF / Video",
         "widget_media_desc": "Display a photo, animated GIF, or looping short video.",
         "widget_weather": "Weather",
@@ -394,6 +396,8 @@ enum LCUI18n {
 
         // Widgets
         "widgets_gallery": "Thư viện Tiện ích",
+        "search_widgets": "Tìm tiện ích",
+        "widget_choose_size": "Chọn kích cỡ tiện ích",
         "widget_media": "Ảnh / GIF / Video ngắn",
         "widget_media_desc": "Hiển thị ảnh, ảnh động GIF hoặc video ngắn lặp lại.",
         "widget_weather": "Thời tiết",

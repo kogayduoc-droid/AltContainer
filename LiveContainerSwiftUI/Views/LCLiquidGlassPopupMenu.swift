@@ -292,12 +292,12 @@ struct LCLiquidGlassMenuOverlay: View {
                 height: max(44, menu.sourceRect.height)
             )
 
-            let menuWidth: CGFloat = min(254, max(210, screenW - 32))
-            let rowEstimatedH: CGFloat = 45
-            let maxCardH: CGFloat = min(screenH - safeTop - safeBottom - 36, 420)
-            let estimatedCardH: CGFloat = min(maxCardH, CGFloat(menu.actions.count) * rowEstimatedH + 20)
+            let menuWidth: CGFloat = min(232, max(194, screenW - 36))
+            let rowEstimatedH: CGFloat = 40
+            let maxCardH: CGFloat = min(screenH - safeTop - safeBottom - 36, 400)
+            let estimatedCardH: CGFloat = min(maxCardH, CGFloat(menu.actions.count) * rowEstimatedH + 16)
 
-            let gap: CGFloat = 12
+            let gap: CGFloat = 10
             let availBelow = max(0, (screenH - safeBottom - 10) - (localRect.maxY + gap))
             let availAbove = max(0, (localRect.minY - gap) - (safeTop + 10))
             let placeBelow = (availBelow >= estimatedCardH) || (availBelow >= availAbove)
@@ -317,7 +317,7 @@ struct LCLiquidGlassMenuOverlay: View {
                 }
             }()
 
-            let cardSlotHeight = max(160, min(maxCardH, placeBelow ? availBelow : availAbove))
+            let cardSlotHeight = max(84, min(maxCardH, placeBelow ? availBelow : availAbove))
             let slotTopY: CGFloat = placeBelow
                 ? min(localRect.maxY + gap, max(safeTop + 10, screenH - safeBottom - 10 - cardSlotHeight))
                 : max(safeTop + 10, (localRect.minY - gap) - cardSlotHeight)
@@ -371,19 +371,19 @@ struct LCLiquidGlassMenuOverlay: View {
     }
 
     private func glassMenuCard(maxHeight: CGFloat) -> some View {
-        let corner: CGFloat = 26
+        let corner: CGFloat = 22
         let separatorCount = menu.actions.filter(\.isSeparatorBefore).count
-        let estimatedContentH = CGFloat(menu.actions.count) * 44 + CGFloat(separatorCount) * 9 + 18
+        let estimatedContentH = CGFloat(menu.actions.count) * 40 + CGFloat(separatorCount) * 8 + 12
         let needsScroll = estimatedContentH > maxHeight
 
-        let rowsContent = VStack(spacing: 1) {
+        let rowsContent = VStack(spacing: 0) {
             ForEach(menu.actions) { action in
                 if action.isSeparatorBefore {
                     Rectangle()
                         .fill(Color.white.opacity(0.12))
                         .frame(height: 0.6)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 3.5)
                 }
 
                 Button {
@@ -392,16 +392,16 @@ struct LCLiquidGlassMenuOverlay: View {
                         action.handler()
                     }
                 } label: {
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
                         Image(systemName: action.systemImage)
-                            .font(.system(size: 17, weight: .medium))
-                            .frame(width: 24, alignment: .center)
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(width: 22, alignment: .center)
                             .foregroundColor(action.isDestructive
                                 ? Color(red: 1.0, green: 69/255, blue: 58/255)
                                 : Color.white.opacity(0.96))
 
                         Text(action.title)
-                            .font(lcAppFont(size: 15.5, weight: .medium))
+                            .font(lcAppFont(size: 15, weight: .medium))
                             .foregroundColor(action.isDestructive
                                 ? Color(red: 1.0, green: 69/255, blue: 58/255)
                                 : Color.white.opacity(0.96))
@@ -410,14 +410,14 @@ struct LCLiquidGlassMenuOverlay: View {
 
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10.5)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 9.5)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(LCGlassMenuRowButtonStyle())
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 5)
 
         return Group {
             if needsScroll {
@@ -430,7 +430,7 @@ struct LCLiquidGlassMenuOverlay: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .lcLiquidGlass(cornerRadius: corner, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 24)
+        .lcLiquidGlass(cornerRadius: corner, variant: .regular, interactive: false, accentGlow: false, shadowRadius: 22)
     }
 }
 

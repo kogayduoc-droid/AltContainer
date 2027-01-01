@@ -605,14 +605,7 @@ struct LCSpringBoardView: View {
                 page = homePageCount
             }
         }
-        .onChange(of: page) { newPage in
-            if newPage < 0 || newPage >= homePageCount {
-                if isEditing {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        isEditing = false
-                    }
-                }
-            }
+        .onChange(of: page) { _ in
             if activeGlassMenu != nil {
                 activeGlassMenu = nil
             }
@@ -975,15 +968,15 @@ struct LCSpringBoardView: View {
         let itemCenterX = value.location.x + dragAnchorOffset.width
         let itemCenterY = value.location.y + dragAnchorOffset.height
 
-        // Smooth edge-drag page flip (0.50s hold + 0.75s cooldown prevents jitter)
-        let edgeZone: CGFloat = 30
+        // Smooth edge-drag page flip (0.42s hold + 0.75s cooldown, deferred save prevents stutter)
+        let edgeZone: CGFloat = 36
         let now = Date()
         let canFlip = now.timeIntervalSince(lastEdgeFlipAt) >= 0.75
         if canFlip && value.location.x > pageWidth - edgeZone {
             if edgeFlipDir != 1 {
                 edgeFlipDir = 1
                 edgeFlipSince = now
-            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.50 {
+            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.42 {
                 let nextPage = pageIndex + 1
                 if nextPage >= gridStore.pageCount {
                     dragExtraPage = true
@@ -993,33 +986,45 @@ struct LCSpringBoardView: View {
                 edgeFlipSince = nil
                 let targetCol = 0
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                withAnimation(.easeInOut(duration: 0.28)) {
-                    gridStore.move(id: placement.id, toPage: nextPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
-                    page = nextPage
-                }
+                gridStore.move(id: placement.id, toPage: nextPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: false)
                 draggingItemId = nil
                 dragTiltAngle = 0
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                DispatchQueue.main.async {
+                    withAnimation(.easeInOut(duration: 0.26)) {
+                        page = min(nextPage, max(0, gridStore.pageCount - 1))
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                        dragExtraPage = false
+                        gridStore.save()
+                    }
+                }
                 return
             }
         } else if canFlip && value.location.x < edgeZone && pageIndex > 0 {
             if edgeFlipDir != -1 {
                 edgeFlipDir = -1
                 edgeFlipSince = now
-            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.50 {
+            } else if let since = edgeFlipSince, now.timeIntervalSince(since) >= 0.42 {
                 let prevPage = pageIndex - 1
                 lastEdgeFlipAt = now
                 edgeFlipDir = 0
                 edgeFlipSince = nil
                 let targetCol = max(0, cols - placement.colSpan)
                 let targetRow = min(max(0, dragTargetRow), max(0, rows - placement.rowSpan))
-                withAnimation(.easeInOut(duration: 0.28)) {
-                    gridStore.move(id: placement.id, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: true)
-                    page = prevPage
-                }
+                gridStore.move(id: placement.id, toPage: prevPage, col: targetCol, row: targetRow, cols: cols, rows: rows, persist: false)
                 draggingItemId = nil
                 dragTiltAngle = 0
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                DispatchQueue.main.async {
+                    withAnimation(.easeInOut(duration: 0.26)) {
+                        page = prevPage
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                        dragExtraPage = false
+                        gridStore.save()
+                    }
+                }
                 return
             }
         } else {
@@ -1695,14 +1700,7 @@ struct LCSpringBoardView: View {
         }
 
         if isDock {
-            if isLandscape {
-                actions.append(LCGlassMenuAction(title: lcUI("dock_move_up"), systemImage: "chevron.up") {
-                    dockStore.move(model, from: apps, by: -1)
-                })
-                actions.append(LCGlassMenuAction(title: lcUI("dock_move_down"), systemImage: "chevron.down") {
-                    dockStore.move(model, from: apps, by: 1)
-                })
-            } else {
+            if !isLandscape {
                 actions.append(LCGlassMenuAction(title: lcUI("dock_move_left"), systemImage: "chevron.left") {
                     dockStore.move(model, from: apps, by: -1)
                 })
@@ -1805,32 +1803,6 @@ struct LCSpringBoardView: View {
         actions.append(LCGlassMenuAction(title: lcUI("edit_home_screen"), systemImage: "square.grid.2x2") {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                 isEditing = true
-            }
-        })
-        actions.append(LCGlassMenuAction(title: lcUI("move_up"), systemImage: "arrow.up") {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                gridStore.move(
-                    id: placement.id,
-                    toPage: placement.page,
-                    col: placement.col,
-                    row: max(0, placement.row - 1),
-                    cols: columnCount,
-                    rows: gridRowCount,
-                    persist: true
-                )
-            }
-        })
-        actions.append(LCGlassMenuAction(title: lcUI("move_down"), systemImage: "arrow.down") {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                gridStore.move(
-                    id: placement.id,
-                    toPage: placement.page,
-                    col: placement.col,
-                    row: min(max(0, gridRowCount - placement.rowSpan), placement.row + 1),
-                    cols: columnCount,
-                    rows: gridRowCount,
-                    persist: true
-                )
             }
         })
         actions.append(LCGlassMenuAction(title: "lc.common.delete".loc, systemImage: "trash", isDestructive: true, isSeparatorBefore: true) {

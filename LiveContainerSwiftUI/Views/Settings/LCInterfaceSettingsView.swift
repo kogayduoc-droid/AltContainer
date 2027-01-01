@@ -309,41 +309,6 @@ struct LCInterfaceSettingsView: View {
                     }
                 }
 
-                // Dock (Hotbar): pick up to 4 apps shown in the iOS-style bottom Dock.
-                Section(header: Text(lcUI("dock_section")), footer: Text(lcUI("dock_footer"))) {
-                    if sortManager.sortedApps.isEmpty {
-                        Text(lcUI("no_apps_found"))
-                            .foregroundColor(.secondary)
-                    } else {
-                        ForEach(sortManager.sortedApps, id: \.self) { app in
-                            let inDock = dockStore.contains(app, in: sortManager.sortedApps)
-                            let dockCount = dockStore.dockApps(from: sortManager.sortedApps).count
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                if inDock {
-                                    dockStore.remove(app, from: sortManager.sortedApps)
-                                } else if dockCount < LCDockStore.maxDockApps {
-                                    dockStore.add(app, from: sortManager.sortedApps)
-                                }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    LCAppRowIconView(model: app)
-                                    Text(app.appInfo.displayName() ?? app.displayName)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundColor(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Image(systemName: inDock ? "checkmark.circle.fill" : "circle")
-                                        .foregroundColor(inDock ? Color.accentColor : Color.secondary.opacity(0.45))
-                                        .font(.system(size: 18))
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!inDock && dockCount >= LCDockStore.maxDockApps)
-                        }
-                    }
-                }
-
             }
         }
         .navigationTitle(lcUI("customize_interface"))

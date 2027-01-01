@@ -240,20 +240,57 @@
 }
 
 - (void)closeWindow {
+    if (_isAppTerminationRequested) return;
     _isAppTerminationRequested = true;
-    if([_appSceneVC isAppRunning]) {
-        [_appSceneVC terminate];
-    } else {
-        [self appSceneVCAppDidExit:self.appSceneVC];
+    self.view.userInteractionEnabled = NO;
+
+    void (^finishClose)(void) = ^{
+        if ([self->_appSceneVC isAppRunning]) {
+            [self->_appSceneVC terminate];
+        } else {
+            [self appSceneVCAppDidExit:self.appSceneVC];
+        }
+    };
+
+    if (self.view.hidden || self.view.alpha <= 0.01) {
+        finishClose();
+        return;
     }
+
+    [UIView animateWithDuration:0.24
+                          delay:0
+         usingSpringWithDamping:0.88
+          initialSpringVelocity:0.35
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+                     animations:^{
+        self.view.alpha = 0;
+        self.view.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(0.78, 0.78),
+            CGAffineTransformMakeTranslation(0, -18)
+        );
+    } completion:^(BOOL finished) {
+        self.view.hidden = YES;
+        self.view.transform = CGAffineTransformIdentity;
+        finishClose();
+    }];
 }
 
 - (void)minimizeWindow {
     if (self.view.hidden) return;
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    self.view.userInteractionEnabled = NO;
+    [UIView animateWithDuration:0.28
+                          delay:0
+         usingSpringWithDamping:0.86
+          initialSpringVelocity:0.35
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+                     animations:^{
         self.view.alpha = 0;
-        self.view.transform = CGAffineTransformMakeScale(0.1, 0.1);
+        self.view.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(0.72, 0.72),
+            CGAffineTransformMakeTranslation(0, 26)
+        );
     } completion:^(BOOL finished) {
+        self.view.userInteractionEnabled = YES;
         if (!finished) return;
         self.view.hidden = YES;
         self.view.transform = CGAffineTransformIdentity;

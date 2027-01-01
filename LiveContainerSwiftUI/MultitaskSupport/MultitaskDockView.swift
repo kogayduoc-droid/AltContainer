@@ -1045,23 +1045,26 @@ enum LCHostOrientationLock {
                 pipManager.stopPiP()
             } else if isMaximized {
                 view.frame = targetFrame
+                view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
                 view.alpha = 0
                 view.isHidden = false
+                view.isUserInteractionEnabled = true
             } else {
-                view.transform = CGAffineTransform(scaleX: 0.1, y: 0.1)
+                view.frame = targetFrame
+                view.transform = CGAffineTransform(scaleX: 0.76, y: 0.76)
+                view.alpha = 0
                 view.isHidden = false
-                let smaller = min(view.frame.size.width, view.frame.size.height)
-                view.frame.size = CGSize(width: smaller, height: smaller)
+                view.isUserInteractionEnabled = true
                 if let center { view.center = center }
             }
 
             self.bringViewToFront(view, in: window)
             UIView.animate(
-                withDuration: isMaximized ? 0.22 : Constants.standardAnimationDuration,
+                withDuration: 0.28,
                 delay: 0,
-                usingSpringWithDamping: 1.0,
-                initialSpringVelocity: 0,
-                options: .curveEaseInOut,
+                usingSpringWithDamping: 0.88,
+                initialSpringVelocity: 0.3,
+                options: [.beginFromCurrentState, .curveEaseOut],
                 animations: {
                     view.alpha = 1.0
                     view.transform = .identity
