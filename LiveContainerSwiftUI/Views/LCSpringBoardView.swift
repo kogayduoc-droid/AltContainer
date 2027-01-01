@@ -420,7 +420,9 @@ struct LCSpringBoardView: View {
 
                         leftLandscapeDock
                             .opacity(page >= 0 && page < homePageCount ? 1 : 0)
+                            .offset(x: page >= 0 && page < homePageCount ? 0 : -110)
                             .allowsHitTesting(page >= 0 && page < homePageCount)
+                            .animation(.easeOut(duration: 0.24), value: page)
                     }
                 } else {
                     ZStack(alignment: .bottom) {
@@ -448,7 +450,9 @@ struct LCSpringBoardView: View {
 
                         bottomArea
                             .opacity(page >= 0 && page < homePageCount ? 1 : 0)
+                            .offset(y: page >= 0 && page < homePageCount ? 0 : 28)
                             .allowsHitTesting(page >= 0 && page < homePageCount)
+                            .animation(.easeOut(duration: 0.22), value: page)
                     }
                 }
             }

@@ -257,17 +257,12 @@
         return;
     }
 
-    [UIView animateWithDuration:0.24
+    [UIView animateWithDuration:0.26
                           delay:0
-         usingSpringWithDamping:0.88
-          initialSpringVelocity:0.35
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
                      animations:^{
         self.view.alpha = 0;
-        self.view.transform = CGAffineTransformConcat(
-            CGAffineTransformMakeScale(0.78, 0.78),
-            CGAffineTransformMakeTranslation(0, -18)
-        );
+        self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
     } completion:^(BOOL finished) {
         self.view.hidden = YES;
         self.view.transform = CGAffineTransformIdentity;
@@ -278,17 +273,12 @@
 - (void)minimizeWindow {
     if (self.view.hidden) return;
     self.view.userInteractionEnabled = NO;
-    [UIView animateWithDuration:0.28
+    [UIView animateWithDuration:0.26
                           delay:0
-         usingSpringWithDamping:0.86
-          initialSpringVelocity:0.35
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
                      animations:^{
         self.view.alpha = 0;
-        self.view.transform = CGAffineTransformConcat(
-            CGAffineTransformMakeScale(0.72, 0.72),
-            CGAffineTransformMakeTranslation(0, 26)
-        );
+        self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
     } completion:^(BOOL finished) {
         self.view.userInteractionEnabled = YES;
         if (!finished) return;
@@ -456,12 +446,22 @@
         MultitaskDockManager *dock = [MultitaskDockManager shared];
         [dock removeRunningApp:self.dataUUID];
         
-        self.view.layer.masksToBounds = NO;
-        [UIView transitionWithView:self.view duration:0.4 options:UIViewAnimationOptionTransitionCurlUp animations:^{
-            self.view.hidden = YES;
-        } completion:^(BOOL b){
+        if (self.view.hidden || self.view.alpha <= 0.01) {
             [self.view removeFromSuperview];
-        }];
+        } else {
+            self.view.userInteractionEnabled = NO;
+            [UIView animateWithDuration:0.26
+                                  delay:0
+                                options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+                             animations:^{
+                self.view.alpha = 0;
+                self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
+            } completion:^(BOOL b) {
+                self.view.hidden = YES;
+                self.view.transform = CGAffineTransformIdentity;
+                [self.view removeFromSuperview];
+            }];
+        }
         
         if(skipTerminationScreen) {
             [MultitaskRelaunchManager scheduleRelaunchIfNeededWithBundleId:self.appSceneVC.bundleId dataUUID:self.dataUUID isManualTermination:isManual];
