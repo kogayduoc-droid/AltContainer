@@ -2601,7 +2601,7 @@ struct LCiOS18CustomizeSheet: View {
                         Button(lcUI("done")) {
                             dismiss()
                         }
-                        .font(appFont(16, weight: .semibold))
+                        .font(lcAppFont(size: 16, weight: .semibold))
                     }
                 }
         }
